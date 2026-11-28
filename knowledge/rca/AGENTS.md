@@ -4,6 +4,11 @@ Run only when the user requests an RCA, and only after Phase B is finished.
 
 The agent never posts to the escalation channel. It gives the developer each PM-required message in the DM, labeled and in its own fenced code block, so he can copy and paste it verbatim. Fill in only the `<placeholders>`. Give each message when its step is reached, because the PM reads them as live status.
 
+## Tools - MCP server
+
+- `google_drive_rca`
+- `notion_rca`
+
 ## Flow
 
 1. **Start.** Give: `I’m taking over the RCA.`
@@ -12,7 +17,7 @@ The agent never posts to the escalation channel. It gives the developer each PM-
 4. Give: `RCA complete. Findings: <google doc url>.`
 5. Give: `I’m starting the full store health check.`
 6. **Health check.** Run <runbook/skill path>. Usually nothing is found, but the check must actually run.
-7. **Notion ticket**, only if a long-term fix is needed (<criteria>). Call `create_followup_ticket` with a link back to the Google Doc.
+7. **Notion ticket**, only if a long-term fix is needed (<criteria>). Show the proposed title, follow-up description, and Google Doc link and obtain approval to save the ticket. Call `notion_rca.create_followup_ticket` with those fields and the original escalation's root Slack timestamp as `slack_thread_id`. Use the returned Notion `url` for step 8.
 8. Give one of:
    - With a ticket: `Store check complete. <brief result> Follow-up: <notion ticket link>`
    - Without a ticket: `Store check complete. <brief result>` (omit the `Follow-up` part entirely)
@@ -31,4 +36,5 @@ The agent never posts to the escalation channel. It gives the developer each PM-
 - Never give a "complete" message before its step has succeeded. If a step failed or the health check could not run, say so in the DM and do not draft that message.
 - `<brief result>` is one or two sentences and states only what the check actually showed.
 - To revise a local draft, reuse the same `slack_thread_id` with `replace_existing=true` after approval. If the user later wants a Drive copy, obtain approval and omit `replace_existing` for the first Drive publication.
-- On a repeated request, update the existing doc and ticket. For a doc created by this tool, show the complete revised draft for approval and call `create_rca_doc` with the same `slack_thread_id` and `replace_existing=true`. Include any edits already made in Drive that should be kept because this replaces the full report body. Without that flag, the tool returns its matching doc without writing. If the original doc predates the tool, reuse its link and ask for permission to update it through the configured Google Docs editor.
+- On a repeated request, update the existing doc and ticket. For a doc created by this tool, show the complete revised draft for approval and call `google_drive_rca.create_rca_doc` with the same `slack_thread_id` and `replace_existing=true`. Include any edits already made in Drive that should be kept because this replaces the full report body. Without that flag, the tool returns its matching doc without writing. If the original doc predates the tool, reuse its link and ask for permission to update it through the configured Google Docs editor.
+- For an approved ticket revision, call `notion_rca.create_followup_ticket` with the same `slack_thread_id` and `replace_existing=true`. Include any edits to the title, follow-up description, or RCA link that should be kept. If a known existing ticket lacks a Slack Thread ID, have its owner fill in the original root timestamp before retrying the revision.

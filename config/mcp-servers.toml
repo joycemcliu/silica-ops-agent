@@ -4,7 +4,7 @@
 #
 # Placeholders: {repo} = this repository's root, {home} = $HOME,
 # {env:NAME} = value from mcp-servers/env/.env.* or the renderer's environment.
-# Use read-only servers for investigation. Phase C Drive writes require approval.
+# Use read-only servers for investigation. Phase C Drive and Notion writes require approval.
 
 [servers.grafana_mcp_ops_dev]
 type = "http"
@@ -34,3 +34,13 @@ codex_default_tools_approval_mode = "prompt"
 
 [servers.google_drive_rca.env]
 RCA_GOOGLE_CREDENTIALS_FILE = "{env:RCA_GOOGLE_CREDENTIALS_FILE}"
+
+[servers.notion_rca]
+type = "stdio"
+command = "{repo}/.venv/bin/python"
+args = ["{repo}/mcp-servers/notion-mcp/notion-mcp.py"]
+codex_default_tools_approval_mode = "prompt"
+
+[servers.notion_rca.env]
+RCA_NOTION_DATA_SOURCE_ID = "{env:RCA_NOTION_DATA_SOURCE_ID}"
+RCA_NOTION_TOKEN_FILE = "{home}/.local/secrets/notion-rca-token"
