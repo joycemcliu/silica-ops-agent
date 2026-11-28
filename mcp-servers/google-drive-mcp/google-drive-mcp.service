@@ -6,7 +6,7 @@ Type=simple
 WorkingDirectory=%h/silica-ops-agent
 Environment=RCA_MCP_HTTP_TOKEN_FILE=%h/.local/secrets/google-drive-rca-mcp-http-token
 EnvironmentFile=-%h/silica-ops-agent/mcp-servers/env/.env.gdrive
-ExecStart="%h/silica-ops-agent/.venv/bin/python" "%h/silica-ops-agent/mcp-servers/google-drive-mcp/google-drive-mcp.py" --http
+ExecStart="%h/silica-ops-agent/.venv/bin/python" "%h/silica-ops-agent/mcp-servers/google-drive-mcp/google-drive-mcp.py" --http --host 0.0.0.0 --port 60011
 Restart=on-failure
 RestartSec=5
 UMask=0077

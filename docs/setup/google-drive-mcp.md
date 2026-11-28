@@ -52,7 +52,7 @@ systemctl --user status google-drive-mcp
 
 Run these commands from the toolkit root. After editing `.env.gdrive`, run `systemctl --user restart google-drive-mcp`. View logs with `journalctl --user -u google-drive-mcp -n 30 --no-pager`.
 
-The service listens on `127.0.0.1:60011/mcp`. Forward port `60011` over SSH to use that URL from a remote client. For a direct tailnet connection, bind the server to the host's Tailscale IP with `--host <Tailscale IP>` and update the URL in `config/mcp-servers.remote.toml`.
+The service listens on all IPv4 interfaces (`0.0.0.0:60011`). For direct tailnet access, set the URL in `config/mcp-servers.remote.toml` to `http://<wsl-tailnet-name>:60011/mcp` and restrict access to intended clients with tailnet or firewall rules. For SSH forwarding, forward port `60011` and keep the default client URL `http://127.0.0.1:60011/mcp`.
 
 On the client, copy the host's HTTP token to `~/.local/secrets/google-drive-rca-mcp-http-token` with mode `600`. If the host uses `RCA_MCP_HTTP_TOKEN_FILE`, copy from that path. Render the remote registry and merge its `google_drive_rca` entry into the client config.
 

@@ -36,7 +36,7 @@ check_http() {
     sleep 1
   done
   [[ "$code" == 401 ]] || die "$service not answering on :$port (got '$code'); see: journalctl --user -u $service"
-  log "$service is up on 127.0.0.1:$port (unauthenticated request correctly rejected)"
+  log "$service passed its health check at 127.0.0.1:$port (unauthenticated request correctly rejected)"
 }
 
 command -v uv >/dev/null || die "uv is required (https://docs.astral.sh/uv/)"
@@ -95,6 +95,6 @@ if [ "${1:-}" = --harness ]; then
 fi
 
 log "Slack History client: http://<wsl-tailnet-name>:$SLACK_PORT/mcp"
-log "Google Drive RCA client: forward port $GOOGLE_DRIVE_PORT over SSH and use http://127.0.0.1:$GOOGLE_DRIVE_PORT/mcp"
+log "Google Drive RCA client: http://<wsl-tailnet-name>:$GOOGLE_DRIVE_PORT/mcp"
 log "copy $SLACK_HTTP_TOKEN to ~/.local/secrets/slack-history-mcp-http-token on the client (Hermes: SLACK_HISTORY_MCP_TOKEN)"
 log "copy $GOOGLE_DRIVE_HTTP_TOKEN to ~/.local/secrets/google-drive-rca-mcp-http-token on the client (Hermes: GOOGLE_DRIVE_RCA_MCP_TOKEN)"

@@ -32,7 +32,7 @@ From the repository root, render the section for the target runtime. The rendere
 .venv/bin/python scripts/render-mcp-config.py hermes
 ```
 
-Merge the output into the runtime's config, preserving unrelated settings, and remove obsolete `sandbox_dev_grafana` and `sandbox_prod_grafana` entries:
+Merge the output into the appropriate runtime configuration and preserve unrelated settings.
 
 - **Local Codex:** the profile's `config.toml`.
 - **Slack listener Codex home:** `$HOME/.local/share/slack-debug-codex/config.toml`, after copying `slack-debug-agent/deploy/codex.config.toml`.
