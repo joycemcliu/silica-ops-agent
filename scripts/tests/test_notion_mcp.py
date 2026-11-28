@@ -20,6 +20,55 @@ DOC = "https://docs.google.com/document/d/sample-doc/edit"
 
 
 class NotionTicketTest(unittest.TestCase):
+    def test_list_data_sources_and_pages_with_cursors(self):
+        def handle(request):
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(request.headers["Authorization"], "Bearer mock-notion-token")
+            body = json.loads(request.content)
+            if request.url.path == "/v1/search":
+                self.assertEqual(body, {
+                    "filter": {"property": "object", "value": "data_source"},
+                    "query": "Task Database",
+                    "page_size": 1,
+                    "start_cursor": "source-cursor",
+                })
+                return httpx.Response(200, json={"results": [{
+                    "id": DATA_SOURCE,
+                    "title": [{"plain_text": "Task "}, {"plain_text": "Database"}],
+                    "parent": {"database_id": "parent-database-id"},
+                }], "next_cursor": "next-source"})
+            self.assertEqual(request.url.path, f"/v1/data_sources/{DATA_SOURCE}/query")
+            self.assertEqual(body, {
+                "page_size": 1,
+                "start_cursor": "page-cursor",
+                "sorts": [{"timestamp": "created_time", "direction": "descending"}],
+            })
+            return httpx.Response(200, json={"results": [{
+                **PAGE,
+                "object": "page",
+                "properties": {"Task name": {"type": "title", "title": [{"plain_text": "Fix the issue"}]}},
+            }], "next_cursor": "next-page"})
+
+        with tempfile.TemporaryDirectory() as directory:
+            token_file = Path(directory) / "token"
+            token_file.write_text("mock-notion-token")
+            real_client = httpx.Client
+            transport = httpx.MockTransport(handle)
+            with patch.dict(SERVER.os.environ, {
+                "RCA_NOTION_TOKEN_FILE": str(token_file),
+            }, clear=True), patch.object(SERVER.httpx, "Client", side_effect=lambda **kwargs: real_client(transport=transport, **kwargs)):
+                self.assertEqual(SERVER.list_databases("Task Database", 1, "source-cursor"), {
+                    "data_sources": [{
+                        "title": "Task Database", "data_source_id": DATA_SOURCE, "database_id": "parent-database-id",
+                    }],
+                    "next_cursor": "next-source",
+                })
+                with patch.dict(SERVER.os.environ, {"RCA_NOTION_DATA_SOURCE_ID": DATA_SOURCE}):
+                    self.assertEqual(SERVER.list_database_pages(1, "page-cursor"), {
+                        "pages": [{"title": "Fix the issue", "page_id": PAGE["id"], "url": PAGE["url"]}],
+                        "next_cursor": "next-page",
+                    })
+
     def test_create_reuse_and_revise_the_same_ticket(self):
         stored = []
         writes = []

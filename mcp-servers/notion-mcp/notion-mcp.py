@@ -1,4 +1,4 @@
-"""Create and revise RCA follow-up tickets in a configured Notion data source."""
+"""Discover Notion data sources, list their pages, and manage RCA follow-up tickets."""
 
 import argparse
 import fcntl
@@ -11,7 +11,8 @@ from uuid import UUID
 import httpx
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import StringConstraints
+from pydantic import Field, StringConstraints
+from typing_extensions import TypedDict
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,7 +23,18 @@ RcaDocURL = Annotated[str, StringConstraints(
     pattern=r"^https://docs\.google\.com/document/(?:u/[0-9]+/)?d/[A-Za-z0-9_-]+(?:[/?#][^\s]*)?$",
     max_length=2000,
 )]
+PageSize = Annotated[int, Field(ge=1, le=100)]
 mcp = FastMCP("notion_rca", stateless_http=True, json_response=True)
+
+
+class DatabaseListing(TypedDict):
+    data_sources: list[dict[str, str | None]]
+    next_cursor: str | None
+
+
+class PageListing(TypedDict):
+    pages: list[dict[str, str]]
+    next_cursor: str | None
 
 
 def read_token(setting):
@@ -39,13 +51,19 @@ def read_token(setting):
     return path, token
 
 
-def notion_settings():
+def configured_data_source_id():
     try:
-        data_source_id = str(UUID(os.environ.get("RCA_NOTION_DATA_SOURCE_ID", "")))
+        return str(UUID(os.environ.get("RCA_NOTION_DATA_SOURCE_ID", "")))
     except ValueError:
         raise RuntimeError("Set RCA_NOTION_DATA_SOURCE_ID to the Notion data source UUID.") from None
-    path, token = read_token("RCA_NOTION_TOKEN_FILE")
-    return data_source_id, path, token
+
+
+def notion_client(token):
+    return httpx.Client(
+        base_url="https://api.notion.com/v1/",
+        headers={"Authorization": f"Bearer {token}", "Notion-Version": "2025-09-03"},
+        timeout=20,
+    )
 
 
 def notion_request(client, method, path, payload):
@@ -56,7 +74,63 @@ def notion_request(client, method, path, payload):
     except httpx.HTTPStatusError as error:
         raise RuntimeError(f"Notion rejected the {method} request (HTTP {error.response.status_code}).") from None
     except (httpx.RequestError, ValueError):
-        raise RuntimeError("No usable response from Notion. Check the data source before retrying a write.") from None
+        raise RuntimeError("No usable response from Notion. If the tool was saving a ticket, check the data source before retrying.") from None
+
+
+def notion_list(path, filters, page_size, cursor):
+    payload = {"page_size": page_size, **filters}
+    if cursor is not None:
+        payload["start_cursor"] = cursor
+    _, token = read_token("RCA_NOTION_TOKEN_FILE")
+    with notion_client(token) as client:
+        return notion_request(client, "POST", path, payload)
+
+
+def plain_title(rich_text):
+    return "".join(part.get("plain_text", "") for part in rich_text)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+def list_databases(query: str = "", page_size: PageSize = 20, cursor: str | None = None) -> DatabaseListing:
+    """Discover searchable Notion data sources and their database IDs.
+
+    Set query to a title such as Task Database. Pass next_cursor as cursor with
+    the same query to continue. The data_source_id is the value for RCA_NOTION_DATA_SOURCE_ID.
+    """
+    filters = {"filter": {"property": "object", "value": "data_source"}}
+    if query:
+        filters["query"] = query
+    result = notion_list("search", filters, page_size, cursor)
+    return {
+        "data_sources": [
+            {
+                "title": plain_title(source.get("title", [])),
+                "data_source_id": source["id"],
+                "database_id": source.get("parent", {}).get("database_id"),
+            }
+            for source in result["results"]
+        ],
+        "next_cursor": result.get("next_cursor"),
+    }
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+def list_database_pages(page_size: PageSize = 20, cursor: str | None = None) -> PageListing:
+    """List page titles, IDs, and URLs in the configured RCA data source.
+
+    Pass next_cursor as cursor to continue. Results are newest-created first.
+    """
+    data_source_id = configured_data_source_id()
+    result = notion_list(f"data_sources/{data_source_id}/query", {
+        "sorts": [{"timestamp": "created_time", "direction": "descending"}],
+    }, page_size, cursor)
+    pages = []
+    for page in result["results"]:
+        if page["object"] != "page":
+            continue
+        title = next((prop["title"] for prop in page["properties"].values() if prop["type"] == "title"), [])
+        pages.append({"title": plain_title(title), "page_id": page["id"], "url": page["url"]})
+    return {"pages": pages, "next_cursor": result.get("next_cursor")}
 
 
 def ticket_result(page, action):
@@ -79,13 +153,10 @@ def create_followup_ticket(
     unchanged by default. Use replace_existing for an approved revision of a matching
     ticket's title, follow-up description, and RCA link. Returns the Notion page URL.
     """
-    data_source_id, credential_path, token = notion_settings()
+    data_source_id = configured_data_source_id()
+    credential_path, token = read_token("RCA_NOTION_TOKEN_FILE")
     # Share the query/write lock across stdio and HTTP processes using this token file.
-    with credential_path.open() as lock, httpx.Client(
-        base_url="https://api.notion.com/v1/",
-        headers={"Authorization": f"Bearer {token}", "Notion-Version": "2025-09-03"},
-        timeout=20,
-    ) as client:
+    with credential_path.open() as lock, notion_client(token) as client:
         fcntl.flock(lock, fcntl.LOCK_EX)
         matches = notion_request(client, "POST", f"data_sources/{data_source_id}/query", {
             "filter": {"property": THREAD_PROPERTY, "rich_text": {"equals": slack_thread_id}},
@@ -123,7 +194,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.http:
         try:
-            notion_settings()
+            read_token("RCA_NOTION_TOKEN_FILE")
             _, http_token = read_token("RCA_NOTION_MCP_HTTP_TOKEN_FILE")
         except RuntimeError as error:
             sys.exit(str(error))

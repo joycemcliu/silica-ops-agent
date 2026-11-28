@@ -62,7 +62,7 @@ Merge the remote `notion_rca` entry into the active Codex profile. For Hermes, r
 
 ## Verification
 
-Start a fresh client session and confirm that `notion_rca` exposes `create_followup_ticket`. For HTTP, substitute the client URL below and confirm that both requests return `401`.
+For HTTP, substitute the client URL below and confirm that both requests return `401`.
 
 ```bash
 url=http://127.0.0.1:60012/mcp
