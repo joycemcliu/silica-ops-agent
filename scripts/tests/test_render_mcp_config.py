@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
-SERVER_NAMES = {"grafana_mcp_ops_dev", "grafana_mcp_ops_prod", "slack_history", "google_drive_rca", "notion_rca"}
+SERVER_NAMES = {"grafana_mcp_ops_dev", "grafana_mcp_ops_prod", "slack_history", "google_drive_rca", "notion"}
 spec = importlib.util.spec_from_file_location("render_mcp_config", SCRIPTS / "render-mcp-config.py")
 render = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(render)
@@ -27,7 +27,7 @@ class RenderTests(unittest.TestCase):
         resolved = servers({
             "SLACK_HISTORY_CHANNELS": "C1",
             "RCA_GOOGLE_CREDENTIALS_FILE": "credentials/rca.json",
-            "RCA_NOTION_DATA_SOURCE_ID": "8a6a2345-6124-4f8e-96b3-10c7ce486679",
+            "NOTION_DATABASE_ID": "0d0e0a9f-d0f2-4671-95cd-bf7a2b7dc6b7",
         })
         parsed = tomllib.loads(render.render_codex(resolved))["mcp_servers"]
         self.assertEqual(set(parsed), SERVER_NAMES)
@@ -37,15 +37,15 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("tools", parsed["slack_history"])
         self.assertEqual(parsed["google_drive_rca"]["default_tools_approval_mode"], "prompt")
         self.assertEqual(parsed["google_drive_rca"]["env"]["RCA_GOOGLE_CREDENTIALS_FILE"], "credentials/rca.json")
-        self.assertEqual(parsed["notion_rca"]["default_tools_approval_mode"], "prompt")
-        self.assertEqual(parsed["notion_rca"]["env"], {
-            "RCA_NOTION_DATA_SOURCE_ID": "8a6a2345-6124-4f8e-96b3-10c7ce486679",
-            "RCA_NOTION_TOKEN_FILE": str(Path.home() / ".local/secrets/notion-rca-token"),
+        self.assertEqual(parsed["notion"]["default_tools_approval_mode"], "prompt")
+        self.assertEqual(parsed["notion"]["env"], {
+            "NOTION_TOKEN_FILE": str(Path.home() / ".local/secrets/notion-token"),
+            "NOTION_DATABASE_ID": "0d0e0a9f-d0f2-4671-95cd-bf7a2b7dc6b7",
         })
         for name, folder in (
             ("slack_history", "slack-history-mcp"),
             ("google_drive_rca", "google-drive-mcp"),
-            ("notion_rca", "notion-mcp"),
+            ("notion", "notion-mcp"),
         ):
             script = SCRIPTS.parent / "mcp-servers" / folder / f"{folder}.py"
             self.assertEqual(parsed[name]["args"], [str(script)])
@@ -95,7 +95,7 @@ class RenderTests(unittest.TestCase):
         hermes = render.render_hermes(resolved)
         for name, port, token_file, token_env in (
             ("google_drive_rca", 60011, "google-drive-rca-mcp-http-token", "GOOGLE_DRIVE_RCA_MCP_TOKEN"),
-            ("notion_rca", 60012, "notion-rca-mcp-http-token", "NOTION_RCA_MCP_TOKEN"),
+            ("notion", 60012, "notion-mcp-http-token", "NOTION_MCP_TOKEN"),
         ):
             with self.subTest(server=name):
                 rca = codex[name]

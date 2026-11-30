@@ -1,11 +1,11 @@
 [Unit]
-Description=Notion RCA MCP server (streamable HTTP)
+Description=Notion MCP server (streamable HTTP)
 
 [Service]
 Type=simple
 WorkingDirectory=%h/silica-ops-agent
-Environment=RCA_NOTION_TOKEN_FILE=%h/.local/secrets/notion-rca-token
-Environment=RCA_NOTION_MCP_HTTP_TOKEN_FILE=%h/.local/secrets/notion-rca-mcp-http-token
+Environment=NOTION_TOKEN_FILE=%h/.local/secrets/notion-token
+Environment=NOTION_MCP_HTTP_TOKEN_FILE=%h/.local/secrets/notion-mcp-http-token
 EnvironmentFile=%h/silica-ops-agent/mcp-servers/env/.env.notion
 ExecStart="%h/silica-ops-agent/.venv/bin/python" "%h/silica-ops-agent/mcp-servers/notion-mcp/notion-mcp.py" --http --host 0.0.0.0 --port 60012
 Restart=on-failure

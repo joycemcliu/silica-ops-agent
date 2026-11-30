@@ -18,9 +18,9 @@ bearer_token_file = "{home}/.local/secrets/google-drive-rca-mcp-http-token"
 bearer_token_env = "GOOGLE_DRIVE_RCA_MCP_TOKEN"
 codex_default_tools_approval_mode = "prompt"
 
-[servers.notion_rca]
+[servers.notion]
 type = "http"
 url = "http://127.0.0.1:60012/mcp"
-bearer_token_file = "{home}/.local/secrets/notion-rca-mcp-http-token"
-bearer_token_env = "NOTION_RCA_MCP_TOKEN"
+bearer_token_file = "{home}/.local/secrets/notion-mcp-http-token"
+bearer_token_env = "NOTION_MCP_TOKEN"
 codex_default_tools_approval_mode = "prompt"

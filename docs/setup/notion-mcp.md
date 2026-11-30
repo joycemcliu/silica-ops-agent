@@ -1,12 +1,12 @@
 ---
-title: "Notion RCA MCP server"
-description: "Save approved RCA follow-up tickets in a shared Notion data source."
+title: "Notion MCP server"
+description: "Find Notion databases and create approved pages with database-specific defaults."
 tags: [mcp, notion, rca, setup]
 ---
 
-# Set up the Notion RCA MCP server
+# Set up the Notion MCP server
 
-`notion_rca` creates and revises approved RCA follow-up tickets in one Notion data source. Each ticket links to its RCA Google Doc and is matched by the original Slack thread timestamp.
+`notion` lists accessible Notion data sources and their pages. It creates approved pages with a title, body, and database-specific property defaults.
 
 ## Prerequisites
 
@@ -15,16 +15,9 @@ tags: [mcp, notion, rca, setup]
 
 ## Setup
 
-1. In the ticket data source, keep the existing title property and add these properties if needed.
-
-   | Property        | Notion type |
-   | --------------- | ----------- |
-   | Slack Thread ID | Text        |
-   | Follow-up       | Text        |
-   | RCA Document    | URL         |
-
-2. Copy `mcp-servers/env/.env.notion.example` to `mcp-servers/env/.env.notion`. Set `RCA_NOTION_DATA_SOURCE_ID` to the data source UUID. In the Notion database menu, open **Manage data sources** and copy the data source ID. [Notion's data source ID instructions](https://developers.notion.com/guides/get-started/upgrade-guide-2025-09-03)
-3. On the machine running the server, store the Notion connection token in `~/.local/secrets/notion-rca-token` with mode `600`.
+1. Grant the connection access to the databases you want to use.
+2. On the machine running the server, store the Notion connection token in `~/.local/secrets/notion-token` with mode `600`.
+3. Copy `mcp-servers/env/.env.notion.example` to `mcp-servers/env/.env.notion`. Set `NOTION_DATABASE_ID` to the ticket destination's database UUID. Use the `database_id` returned by `list_databases`. The destination must contain exactly one data source. For an existing deployment, replace `NOTION_DATA_SOURCE_ID` with `NOTION_DATABASE_ID` and use the database UUID. The systemd unit supplies the credential paths.
 
 ### Local stdio
 
@@ -33,7 +26,7 @@ uv pip install --python .venv/bin/python -r mcp-servers/notion-mcp/requirements.
 .venv/bin/python scripts/render-mcp-config.py codex
 ```
 
-Merge the `notion_rca` entry into the active Codex configuration and start a fresh session.
+Merge the `notion` entry into the active Codex configuration and start a fresh session.
 
 ### Linux or WSL host
 
@@ -42,8 +35,8 @@ With `.env.notion` and the connection token in place, run `scripts/bootstrap-wsl
 ```bash
 uv pip install --python .venv/bin/python -r mcp-servers/notion-mcp/requirements.txt
 install -d -m 700 "$HOME/.local/secrets"
-if [[ ! -e "$HOME/.local/secrets/notion-rca-mcp-http-token" ]]; then
-  (umask 077 && set -o noclobber && openssl rand -hex 32 > "$HOME/.local/secrets/notion-rca-mcp-http-token")
+if [[ ! -e "$HOME/.local/secrets/notion-mcp-http-token" ]]; then
+  (umask 077 && set -o noclobber && openssl rand -hex 32 > "$HOME/.local/secrets/notion-mcp-http-token")
 fi
 mkdir -p "$HOME/.config/systemd/user"
 sed "s|%h/silica-ops-agent|$PWD|g" mcp-servers/notion-mcp/notion-mcp.service \
@@ -52,13 +45,13 @@ systemctl --user daemon-reload
 systemctl --user enable --now notion-mcp
 ```
 
-For direct tailnet access, restrict TCP port `60012` to intended clients and set the remote registry URL to `http://<wsl-tailnet-name>:60012/mcp`. For SSH forwarding, forward port `60012` and keep the registry's loopback URL. Keep the Notion connection token on the host. Copy only the HTTP token from the host to `~/.local/secrets/notion-rca-mcp-http-token` on the client and set mode `600`.
+For direct tailnet access, restrict TCP port `60012` to intended clients and set the remote registry URL to `http://<wsl-tailnet-name>:60012/mcp`. For SSH forwarding, forward port `60012` and keep the registry's loopback URL. Keep the Notion connection token on the host. Copy only the HTTP token from the host to `~/.local/secrets/notion-mcp-http-token` on the client and set mode `600`.
 
 ```bash
 .venv/bin/python scripts/render-mcp-config.py codex --registry config/mcp-servers.remote.toml
 ```
 
-Merge the remote `notion_rca` entry into the active Codex profile. For Hermes, render with `hermes` and export the HTTP token as `NOTION_RCA_MCP_TOKEN`.
+Merge the remote `notion` entry into the active Codex profile. For Hermes, render with `hermes` and export the HTTP token as `NOTION_MCP_TOKEN`.
 
 ## Verification
 
@@ -70,14 +63,27 @@ curl -sS -o /dev/null -w '%{http_code}\n' "$url"
 curl -sS -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer invalid-test-token' "$url"
 ```
 
+In a fresh Codex session, confirm that `notion` exposes the three tools below.
+
 ## Usage
 
-After approval, pass the root Slack thread timestamp as `slack_thread_id`, the proposed `title` and `description`, and the published Google Doc URL as `rca_doc_url`. The tool returns the ticket ID, URL, and action. Use `replace_existing=true` for an approved update to the title, follow-up description, and Google Doc link. Legacy tickets can be matched after their owners fill in the `Slack Thread ID` property. Use one writer host per data source so local MCP processes can share the lock.
+- `list_databases` returns database IDs, data source IDs, property names and types, and any configured defaults and select options. With no arguments it fetches every page of Notion search results visible to the connection, independently of the ticket destination. Supply `query` to filter by title or `page_size` and `cursor` to paginate manually. Notion search uses an index that can lag behind changes in access. [Notion search limitations](https://developers.notion.com/reference/search-optimizations-and-limitations)
+- `list_database_pages` takes a `data_source_id` and returns page titles, IDs, and URLs.
+- `create_followup_ticket` requires `page_title` and `content` and writes to the sole data source of the database configured by `NOTION_DATABASE_ID`. If the database has zero or multiple data sources, the tool fails before writing. Pass plain text or a list of Notion blocks as the content. Pass optional Notion `properties` to override defaults or fill additional fields. The tool returns the page ID, URL, and action.
+
+```json
+{
+  "page_title": "notion mcp server testing",
+  "content": "testing only"
+}
+```
+
+To reuse an existing page, name a text property in `match_text_property` and include its value in `properties`. An approved property-only revision sets `replace_existing=true` and `content=null`. Use one writer host per data source so local processes share the lock.
 
 ## Troubleshooting
 
-After editing `.env.notion` or replacing the token, restart with `systemctl --user restart notion-mcp`. Check logs with `journalctl --user -u notion-mcp -n 30 --no-pager`. For a Notion `404`, verify the data source ID and the connection's database access. For a `400`, check property names and types. If the outcome of a write is uncertain, check the ticket database for the Slack thread ID before retrying.
+After updating the server, its environment, or its token, restart with `systemctl --user restart notion-mcp` and start a fresh Codex session to refresh the tool schema. Check logs with `journalctl --user -u notion-mcp -n 30 --no-pager`. For a Notion `404`, verify the destination ID and the connection's database access. For a `400`, check property names, types, and select values. If the outcome of a write is uncertain, check the selected database for the page before retrying.
 
 ## Cleanup
 
-Disable the remote unit with `systemctl --user disable --now notion-mcp`. Remove the `notion_rca` entry from the client configuration. Revoke the Notion connection when it is no longer used.
+Disable the remote unit with `systemctl --user disable --now notion-mcp`. Remove the `notion` entry from the client configuration. Revoke the Notion connection when it is no longer used.

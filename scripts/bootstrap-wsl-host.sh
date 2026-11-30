@@ -50,8 +50,8 @@ services=("$SLACK_SERVICE" "$GOOGLE_DRIVE_SERVICE")
 NOTION_HTTP_TOKEN=
 if [[ -f "$REPO/mcp-servers/env/.env.notion" ]]; then
   services+=("$NOTION_SERVICE")
-  NOTION_HTTP_TOKEN="$SECRETS/notion-rca-mcp-http-token"
-  [ -s "$SECRETS/notion-rca-token" ] || die "put the Notion connection token in $SECRETS/notion-rca-token (chmod 600), then re-run"
+  NOTION_HTTP_TOKEN="$SECRETS/notion-mcp-http-token"
+  [ -s "$SECRETS/notion-token" ] || die "put the Notion connection token in $SECRETS/notion-token (chmod 600), then re-run"
 fi
 requirements=()
 for service in "${services[@]}"; do
@@ -117,5 +117,5 @@ log "copy $SLACK_HTTP_TOKEN to ~/.local/secrets/slack-history-mcp-http-token on 
 log "copy $GOOGLE_DRIVE_HTTP_TOKEN to ~/.local/secrets/google-drive-rca-mcp-http-token on the client (Hermes: GOOGLE_DRIVE_RCA_MCP_TOKEN)"
 if [[ -n "$NOTION_HTTP_TOKEN" ]]; then
   log "Notion RCA client: http://<wsl-tailnet-name>:$NOTION_PORT/mcp"
-  log "copy $NOTION_HTTP_TOKEN to ~/.local/secrets/notion-rca-mcp-http-token on the client (Hermes: NOTION_RCA_MCP_TOKEN)"
+  log "copy $NOTION_HTTP_TOKEN to ~/.local/secrets/notion-mcp-http-token on the client (Hermes: NOTION_MCP_TOKEN)"
 fi

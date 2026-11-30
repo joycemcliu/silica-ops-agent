@@ -1,0 +1,12 @@
+{
+  "properties": {
+    "Product Domain": {"relation": []},
+    "Type": {"select": null},
+    "Priority": {"select": {"name": "TBC"}},
+    "Status": {"status": {"name": "To Do"}},
+    "Assignee": {"people": []}
+  },
+  "select_options": {
+    "Type": ["DOC", "RESEARCH", "FEAT", "BUG", "REFACTOR"]
+  }
+}

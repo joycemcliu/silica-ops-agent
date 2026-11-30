@@ -7,7 +7,7 @@ The agent never posts to the escalation channel. It gives the developer each PM-
 ## Tools - MCP server
 
 - `google_drive_rca`
-- `notion_rca`
+- `notion`
 
 ## Flow
 
@@ -17,7 +17,7 @@ The agent never posts to the escalation channel. It gives the developer each PM-
 4. Give: `RCA complete. Findings: <google doc url>.`
 5. Give: `I’m starting the full store health check.`
 6. **Health check.** Run <runbook/skill path>. Usually nothing is found, but the check must actually run.
-7. **Notion ticket**, only if a long-term fix is needed (<criteria>). Show the proposed title, follow-up description, and Google Doc link and obtain approval to save the ticket. Call `notion_rca.create_followup_ticket` with those fields and the original escalation's root Slack timestamp as `slack_thread_id`. Use the returned Notion `url` for step 8.
+7. **Notion ticket**, only if a long-term fix is needed (<criteria>). Follow the [Notion RCA ticket instructions](#notion-rca-follow-up-tickets) to obtain approval and save the ticket. Use the returned Notion `url` for step 8.
 8. Give one of:
    - With a ticket: `Store check complete. <brief result> Follow-up: <notion ticket link>`
    - Without a ticket: `Store check complete. <brief result>` (omit the `Follow-up` part entirely)
@@ -30,6 +30,23 @@ The agent never posts to the escalation channel. It gives the developer each PM-
 - In **Recovery**, record the action, verification, and what the Technical Supporter should do if it recurs. Leave the section empty in the input when there was no recovery action. List any **Follow-up** actions with owners, due dates, and ticket links where known. The tool writes `N/A` when no recovery or follow-up is supplied.
 - In **Incident timeline**, give the first evidence, detection (who or which alert), mitigation, and resolution. Include a timezone offset or `Z` for known timestamps. The tool converts them to UTC and writes `N/A` for unknown timestamps.
 
+## Notion RCA follow-up tickets
+
+Use the `notion` MCP server configured to write to Task Database in step 7 when a long-term fix needs a ticket.
+Show the title, ticket type, follow-up description, and published Google Doc link for approval. Choose the type from `DOC`, `RESEARCH`, `FEAT`, `BUG`, or `REFACTOR` according to the fix. The RCA workflow requires the published link and the original escalation's root Slack timestamp. Pass the approved values to `notion.create_followup_ticket`.
+
+```json
+{
+  "page_title": "<approved title>",
+  "content": "Slack Thread ID: <root Slack timestamp>\nRCA Document: <published Google Doc URL>\nFollow-up: <approved follow-up>",
+  "properties": {
+    "Type": { "select": { "name": "<approved type>" } }
+  }
+}
+```
+
+On a repeated request, reuse the existing ticket link. If the link is unavailable, confirm whether a ticket already exists before creating one. For an approved revision, edit the existing page with a Notion editor that supports page body updates. If no editor is available, give the user the ticket link and approved changes. Use the ticket page URL in the RCA wrap-up.
+
 ## Rules
 
 - Confirm the Google Doc link before step 4 and the ticket link before step 8.
@@ -37,4 +54,3 @@ The agent never posts to the escalation channel. It gives the developer each PM-
 - `<brief result>` is one or two sentences and states only what the check actually showed.
 - To revise a local draft, reuse the same `slack_thread_id` with `replace_existing=true` after approval. If the user later wants a Drive copy, obtain approval and omit `replace_existing` for the first Drive publication.
 - On a repeated request, update the existing doc and ticket. For a doc created by this tool, show the complete revised draft for approval and call `google_drive_rca.create_rca_doc` with the same `slack_thread_id` and `replace_existing=true`. Include any edits already made in Drive that should be kept because this replaces the full report body. Without that flag, the tool returns its matching doc without writing. If the original doc predates the tool, reuse its link and ask for permission to update it through the configured Google Docs editor.
-- For an approved ticket revision, call `notion_rca.create_followup_ticket` with the same `slack_thread_id` and `replace_existing=true`. Include any edits to the title, follow-up description, or RCA link that should be kept. If a known existing ticket lacks a Slack Thread ID, have its owner fill in the original root timestamp before retrying the revision.
