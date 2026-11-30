@@ -28,7 +28,7 @@ These rules apply to every agent throughout the diagnosis session, including whe
 4. Use the [diagnosis toolkit](diagnose_toolkit.md) to gather evidence from source code, deployment configuration, service health, logs, metrics, and traces. Read the relevant section before using a tool. Skills in [`docs/skills/`](skills/) are optional toolkit extensions; load only a relevant skill when helpful. Follow the permissions above, including when using a skill.
 5. Summarize findings: symptom, evidence, likely cause, uncertainty, next steps. This is an interim summary, not the end of the diagnosis.
 
-### Phase B: Finalize (starts when the user says finish/wrap up/done, or answers yes to the finish question)
+### Phase B: Finalize (starts when the user says finish/wrap up/done/debrief, or answers yes to the finish question)
 
 6. Clean up session tunnels. Leave shared Grafana forwarding running.
 7. Read [runbook guideline](../knowledge/runbooks/AGENTS.md); prepare the incident summary and runbook updates. Save them when authorized.

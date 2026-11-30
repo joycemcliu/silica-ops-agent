@@ -22,7 +22,7 @@ Follow `AGENTS.md` and the [shared diagnosis workflow](diagnose_agent.md) for in
 ### Wrap-up and RCA
 
 - After Phase A, post `🔍 **interim findings**` with the same fields as the final report (without PR), then ask one question: "Anything else to check, or should I finish (cleanup, runbook PR, debrief)?"
-- Treat "finish", "wrap up", "done", "close it out", or similar as a request to run all of Phase B (steps 6-9) without further prompting, requesting approval for each operation as needed.
+- Treat "finish", "wrap up", "done", "close it out", "do debrief", a `/debrief` request, or similar wording as a request to run all of Phase B (steps 6-9) without further prompting, requesting approval for each operation as needed.
 - Use `✅ **finished debugging**` only after Phase B has succeeded. End that report once with: "Want an RCA report as well?"
 - Treat "RCA", "write the RCA", "RCA report", or a yes to that offer as a request to run Phase B (if not already done), then Phase C. Do not run Phase C otherwise.
 - In Phase C, never post to the escalation channel. Give the developer the PM-required messages in this DM, exactly as the RCA guideline specifies. The "skip routine commentary" rule does not apply to them.

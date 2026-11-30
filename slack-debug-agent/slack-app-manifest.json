@@ -21,6 +21,11 @@
         "usage_hint": "<incident-permalink>"
       },
       {
+        "command": "/debrief",
+        "description": "Finalize an existing diagnosis in its private DM thread, including cleanup and debrief.",
+        "usage_hint": "<slack-thread-permalink>"
+      },
+      {
         "command": "/report",
         "description": "Request an RCA draft from a channel or DM. Get the draft in your diagnosis DM thread.",
         "usage_hint": "<slack-thread-permalink>"

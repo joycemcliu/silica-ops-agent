@@ -532,7 +532,7 @@ class Manager:
                 await self.open_diagnosis_dm(owner, argument, origin=(channel, thread))
                 answer = "Started the diagnosis in your DM with the agent."
             else:
-                target = self.report_target(argument) if argument else (channel, thread)
+                target = self.thread_target(argument) if argument else (channel, thread)
                 self.queue_rca(owner, *target)
                 answer = "Drafting the RCA in your diagnosis DM thread."
         except ValueError as error:
@@ -542,7 +542,7 @@ class Manager:
             answer = "I couldn’t start that request. Please try again."
         await self.post_answer(channel, thread, answer, report_blocks(answer))
 
-    def report_target(self, argument):
+    def thread_target(self, argument):
         # Slack may wrap links with angle brackets and an optional display label.
         if argument.startswith("<") and argument.endswith(">"):
             argument = argument[1:-1].split("|", 1)[0]
@@ -628,21 +628,7 @@ class Manager:
             session = self.sessions.get((channel, thread))
             if session is not None and session.owner != owner:
                 return
-            if session is not None and session.idle_expired:
-                # Finish closing the old process before reopening its saved Codex thread.
-                await asyncio.wait((session.task,))
-                session = self.sessions.get((channel, thread))
-            if session is None and text:
-                saved = self.store.find(channel, thread, owner)
-                if saved:
-                    session = Session(
-                        self, channel, thread, saved["issue_url"], saved["target_ts"],
-                        resume_thread=saved["codex_thread"],
-                        owner=owner,
-                    )
-                    self.sessions[(channel, thread)] = session
-                    session.task = asyncio.create_task(session.run())
-                    session.task.add_done_callback(self._task_done)
+            session = await self.thread_session(channel, thread, owner, resume=bool(text))
             if session is None:
                 await self.post(
                     Session(self, channel, thread, "", ""), "session not found, start a new one"
@@ -668,6 +654,23 @@ class Manager:
         if not url:
             session.inputs.put_nowait(text)
         self.start_session(session)
+
+    async def thread_session(self, channel, thread, owner, *, resume):
+        session = self.sessions.get((channel, thread))
+        if session is not None and session.idle_expired:
+            # Finish closing the old process before reopening its saved Codex thread.
+            await asyncio.wait((session.task,))
+            session = self.sessions.get((channel, thread))
+        if session is not None:
+            return session if session.owner == owner else None
+        saved = self.store.find(channel, thread, owner) if resume else None
+        if saved is not None:
+            session = Session(
+                self, channel, thread, saved["issue_url"], saved["target_ts"],
+                resume_thread=saved["codex_thread"], owner=owner,
+            )
+            self.start_session(session)
+        return session
 
     def start_session(self, session):
         self.sessions[(session.channel, session.thread)] = session
@@ -702,16 +705,27 @@ class Manager:
             if command["command"] == "/diagnose":
                 await self.open_diagnosis_dm(owner, argument)
                 await respond("Started the debug run in your DM with the agent.")
-            elif command["command"] == "/report":
+            elif command["command"] in {"/debrief", "/report"}:
                 if not argument:
-                    raise ValueError("Use /report <slack-thread-permalink>.")
-                channel, thread = self.report_target(argument)
-                self.queue_rca(owner, channel, thread)
-                await respond("Drafting the RCA in the original debug DM thread.")
+                    raise ValueError(f'Use {command["command"]} <slack-thread-permalink>.')
+                channel, thread = self.thread_target(argument)
+                if command["command"] == "/debrief":
+                    channel, thread, _ = self.diagnosis_target(owner, channel, thread)
+                    session = await self.thread_session(channel, thread, owner, resume=True)
+                    if session is None:
+                        raise ValueError("Debug run is unavailable. Try again from your diagnosis DM.")
+                    session.inputs.put_nowait(
+                        "Run Phase B (Finalize) from docs/diagnose_agent.md for this diagnosis, "
+                        "including steps 6–9. Follow the diagnosis permissions. Stop after Phase B."
+                    )
+                    await respond("Queued Phase B finalization in the original debug DM thread.")
+                else:
+                    self.queue_rca(owner, channel, thread)
+                    await respond("Drafting the RCA in the original debug DM thread.")
         except Exception as error:
             await respond(safe_error(error))
 
-    def queue_rca(self, owner, channel, thread):
+    def diagnosis_target(self, owner, channel, thread):
         saved = None
         if self.config.allows(owner) and isinstance(channel, str):
             if channel.startswith("D"):
@@ -724,6 +738,10 @@ class Manager:
         if not saved or not saved["issue_url"]:
             raise ValueError("Debug run not found. Use the thread where you started the diagnosis, "
                              "or include the incident or diagnosis DM thread link.")
+        return channel, thread, saved
+
+    def queue_rca(self, owner, channel, thread):
+        channel, thread, saved = self.diagnosis_target(owner, channel, thread)
         findings = self.store.findings(channel, thread, owner)
         if not findings:
             raise ValueError("This debug run has no completed findings yet.")

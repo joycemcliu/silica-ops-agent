@@ -440,6 +440,45 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.bot.posts[-1]["text"], "Draft RCA")
             self.manager.store.close()
 
+    async def test_debrief_queues_phase_b_in_the_owned_diagnosis_thread(self):
+        self.manager.config = dataclasses.replace(
+            self.manager.config, allowed_users=frozenset({"U123", "U456"})
+        )
+        await self.manager.message(event(), "diagnosis")
+        await until(lambda: len(self.bot.posts) == 2)
+        client = FakeCodex.instances[0]
+        root_ts = event()["ts"]
+        command = {"command": "/debrief", "user_id": "U123", "trigger_id": "debrief"}
+        respond = AsyncMock()
+        await self.manager.command(command, respond)
+        self.assertIn("Use /debrief", respond.await_args.args[0])
+        command = {**command, "text": URL, "trigger_id": "linked"}
+        await self.manager.command({**command, "user_id": "U456", "trigger_id": "other"}, respond)
+        self.assertIn("not found", respond.await_args.args[0])
+        self.assertEqual(len(client.texts), 1)
+        await self.manager.command(command, respond)
+        await self.manager.command(command, respond)
+        await until(lambda: len(self.bot.posts) == 3)
+        self.assertEqual(len(FakeCodex.instances), 1)
+        self.assertEqual(len(client.texts), 2)
+        self.assertIn("Phase B (Finalize)", client.texts[-1])
+        self.assertEqual(self.bot.posts[-1]["thread_ts"], root_ts)
+
+        await self.manager.close()
+        reply = "https://example.slack.com/archives/D123/p1794800100000001"
+        await self.manager.command({
+            **command, "text": f"<{reply}?thread_ts={root_ts}|DM reply>", "trigger_id": "resumed",
+        }, respond)
+        await until(lambda: len(self.bot.posts) == 5)
+        resumed = FakeCodex.instances[-1]
+        self.assertEqual(len(FakeCodex.instances), 2)
+        self.assertEqual(resumed.resumed_thread, client.thread_id)
+        self.assertFalse(resumed.text_only)
+        self.assertIn("Stop after Phase B.", resumed.texts[-1])
+        self.assertEqual(len(self.user.reads), 1)
+        self.assertEqual(self.bot.posts[-1]["channel"], "D123")
+        self.assertEqual(self.bot.posts[-1]["thread_ts"], root_ts)
+
     async def test_concurrent_sessions_keep_followups_separate(self):
         self.user.pages *= 2
         await self.manager.message(event(), "session-one")

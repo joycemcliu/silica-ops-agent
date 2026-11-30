@@ -56,6 +56,7 @@ async def run(config):
         manager.mention(event, body.get("event_id"), bot_auth["user_id"])
 
     @app.command("/diagnose")
+    @app.command("/debrief")
     @app.command("/report")
     async def command(ack, body, respond):
         await ack()
