@@ -5,7 +5,7 @@ Use the supplied incident permalink, requester messages, and diagnosis findings 
 Start with **Draft RCA** and a one-sentence incident summary. Use short paragraphs or bullets for these sections.
 
 - **Impact** — State who or what was affected, the duration, and the scope when known.
-- **Timeline** — Include attributable events and timestamps. Include the timezone when known.
+- **Timeline** — Show attributable events in chronological order as a Markdown table with the columns `Time`, `Event`, and `Source`. Include the timezone in the `Time` header or values when known. Keep each row to one line, escape `|` in cells, and use at most 15 rows by merging minor events. Source is the evidence (log, PR, Slack message) or `unknown`.
 - **Cause** — Distinguish the trigger, root cause, and contributing factors. Cite the evidence and flag hypotheses, conflicting evidence, and any remaining checks.
 - **Mitigation and recovery** — Describe what was done and how recovery was verified.
 - **Follow-up actions** — Include evidence-backed next steps and any owners, dates, and tickets already recorded. Mark missing assignments as open.
