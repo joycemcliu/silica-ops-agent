@@ -269,7 +269,7 @@ class PersistenceTests(unittest.IsolatedAsyncioTestCase):
             source.db.execute("PRAGMA journal_mode=WAL")
             source.claim_event("saved-event")
             source.save(SimpleNamespace(
-                channel="D123", thread="saved-thread", url=URL, target_ts="timestamp",
+                channel="D123", thread="saved-thread", url=URL, target_ts="timestamp", description="",
                 codex=SimpleNamespace(thread_id="saved-codex-thread"),
             ))
             imported = SessionStore(settings)

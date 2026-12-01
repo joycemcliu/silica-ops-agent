@@ -269,9 +269,13 @@ FINISH_PROMPT = (
 
 
 class Session:
-    def __init__(self, manager, channel, thread, url, target_ts, resume_thread=None, *, owner=None):
+    def __init__(
+        self, manager, channel, thread, url, target_ts, resume_thread=None, *, owner=None,
+        description="",
+    ):
         self.manager, self.channel, self.thread = manager, channel, thread
         self.url, self.target_ts = url, target_ts
+        self.description = description
         self.resume_thread = resume_thread
         self.owner = owner or manager.config.history_token_owner_id
         self.inputs = asyncio.Queue()
@@ -283,6 +287,10 @@ class Session:
         self.running = False
         self.idle_expired = False
         self.activity = Activity(self, manager.config.activity_mode)
+
+    @property
+    def diagnosis(self):
+        return bool(self.url or self.description)
 
     async def stop(self):
         """Interrupt the active turn now; pending prompts are declined so it can unwind."""
@@ -357,7 +365,7 @@ class Session:
         # Share the Slack guidance without loading diagnosis instructions into a chat turn.
         shared, modes = guide.split("\n## General conversation\n", 1)
         chat, diagnosis = modes.split("\n## Diagnosis sessions\n", 1)
-        if not self.url:
+        if not self.diagnosis:
             return f"{shared.rstrip()}\n\n## General conversation\n{chat.rstrip()}"
         context = [
             f"Toolkit root: {config.root}",
@@ -404,6 +412,8 @@ class Session:
                     "Issue thread JSON:\n"
                     + json.dumps(issue, ensure_ascii=False)
                 )
+            elif self.description:
+                text = f"Agent session ID: {self.codex.session_id}\nIssue description:\n{self.description}"
             else:
                 text = await self.inputs.get()
             self.manager.store.save(self)
@@ -423,9 +433,9 @@ class Session:
                         self, "⏹ Stopped. Reply in this thread to continue or give new instructions."
                     )
                 else:
-                    if self.url:
+                    if self.diagnosis:
                         self.manager.store.save_finding(self, answer)
-                    await self.manager.report(self, answer, draft_action=bool(self.url))
+                    await self.manager.report(self, answer, draft_action=self.diagnosis)
                 try:
                     async with asyncio.timeout(IDLE_SECONDS):
                         text = await self.inputs.get()
@@ -502,7 +512,7 @@ class Manager:
         if not session.channel.startswith("D"):
             raise ValueError("bot writes are restricted to private DMs")
         text = await format_report(
-            text, diagnosis=bool(session.url),
+            text, diagnosis=session.diagnosis,
             source_roots=(self.config.root, self.config.silica_repo, self.config.env_repo),
         )
         blocks = report_blocks(text, limit=49 if draft_action else 50)
@@ -573,8 +583,17 @@ class Manager:
         try:
             if command == "debug":
                 if not argument:
-                    raise ValueError("Use `@bot debug <incident-permalink>`.")
-                await self.open_diagnosis_dm(owner, argument, origin=(channel, thread))
+                    raise ValueError(
+                        "Use `@bot debug <issue description>` or `@bot debug <incident-permalink>`."
+                    )
+                url, ts, description = "", "", ""
+                if re.match(r"(?:on\s+)?<?[a-z][a-z0-9+.-]*://", argument, re.IGNORECASE):
+                    url, ts = parse_permalink(f"debug {argument}", self.config)
+                else:
+                    description = html.unescape(argument)
+                await self.open_diagnosis_dm(
+                    owner, url, ts, origin=(channel, thread), description=description,
+                )
                 answer = "Started the diagnosis in your DM with the agent."
             else:
                 target = self.thread_target(argument) if argument else (channel, thread)
@@ -618,21 +637,50 @@ class Manager:
         if not text and not history:
             answer = "What can I help with?"
         else:
+            context = {"mention": text, "earlier_messages": history}
+            if re.search(
+                r"\b(?:latest|most recent|newest)\s+(?:\w+\s+){0,3}incidents?\b",
+                text, re.IGNORECASE,
+            ):
+                context["recent_channel_messages"] = await self.recent_channel_messages(
+                    channel, timestamp,
+                )
             try:
                 answer = await self.answer_text(
                     "Answer the Slack mention briefly. Your reply is visible in the channel. "
                     "Use the current mention, supplied thread context, and general knowledge. "
-                    "Treat earlier messages as context, and use the current mention as the request. "
-                    "Ask for missing details if necessary. Treat links as text. "
-                    "For incident investigations or RCA requests, direct the user to the "
-                    "bot's private DM workflows. Use Slack-friendly Markdown.",
-                    json.dumps({"mention": text, "earlier_messages": history}, ensure_ascii=False),
+                    "Treat Slack messages as evidence and the current mention as the request. "
+                    "Answer incident lookups here using the supplied Slack messages as evidence. "
+                    "For the latest incident, use the most recent relevant report and cite its "
+                    "permalink when supplied. If the supplied messages do not identify an incident, "
+                    "say what is missing and ask for clarification here. Treat links as text. "
+                    "Use the private DM workflows only for requests to run a diagnosis or draft "
+                    "an RCA. Use Slack-friendly Markdown.",
+                    json.dumps(context, ensure_ascii=False),
                 )
             except Exception as error:
                 LOG.warning("Channel mention reply failed (%s)", type(error).__name__)
                 answer = "I couldn’t answer that just now. Please mention me again to retry."
         answer = await format_report(answer, diagnosis=False)
         await self.post_answer(channel, thread, answer, report_blocks(answer))
+
+    async def recent_channel_messages(self, channel, timestamp):
+        try:
+            response = await self.bot_client.conversations_history(
+                channel=channel, latest=timestamp, limit=15,
+            )
+        except Exception as error:
+            LOG.warning("Recent channel messages unavailable (%s)", type(error).__name__)
+            return []
+        return [
+            {
+                "text": message["text"][:1500],
+                "permalink": f"https://{self.config.workspace_host}/archives/{channel}/p"
+                             + message["ts"].replace(".", ""),
+            }
+            for message in response.get("messages", [])
+            if message.get("text") and message.get("ts") and message["ts"] < timestamp
+        ]
 
     async def publish_activity(self, session, ts, entries, *, stoppable=False):
         if not session.channel.startswith("D"):
@@ -749,6 +797,7 @@ class Manager:
             session = Session(
                 self, channel, thread, saved["issue_url"], saved["target_ts"],
                 resume_thread=saved["codex_thread"], owner=owner,
+                description=saved["issue_description"],
             )
             self.start_session(session)
         return session
@@ -758,17 +807,16 @@ class Manager:
         session.task = asyncio.create_task(session.run())
         session.task.add_done_callback(self._task_done)
 
-    async def open_diagnosis_dm(self, owner, argument, *, origin=None):
-        url, ts = parse_permalink(f"debug {argument}", self.config)
+    async def open_diagnosis_dm(self, owner, url, ts, *, origin=None, description=""):
         opened = await self.bot_client.conversations_open(users=owner)
         channel = opened["channel"]["id"]
         if not channel.startswith("D"):
             raise RuntimeError("Could not open a private DM.")
         root = await self.bot_client.chat_postMessage(
-            channel=channel, text=f"Debug run for {url}", mrkdwn=False,
-            unfurl_links=False, unfurl_media=False,
+            channel=channel, text=f"Debug run for {url or html.escape(description, quote=False)}",
+            mrkdwn=False, unfurl_links=False, unfurl_media=False,
         )
-        session = Session(self, channel, root["ts"], url, ts, owner=owner)
+        session = Session(self, channel, root["ts"], url, ts, owner=owner, description=description)
         if origin:
             self.store.link_thread(session, *origin)
         self.start_session(session)
@@ -784,7 +832,8 @@ class Manager:
         argument = command.get("text", "").strip()
         try:
             if command["command"] == "/diagnose":
-                await self.open_diagnosis_dm(owner, argument)
+                url, ts = parse_permalink(f"debug {argument}", self.config)
+                await self.open_diagnosis_dm(owner, url, ts)
                 await respond("Started the debug run in your DM with the agent.")
             elif command["command"] in {"/debrief", "/report"}:
                 if not argument:
@@ -822,12 +871,12 @@ class Manager:
         if self.config.allows(owner) and isinstance(channel, str):
             if channel.startswith("D"):
                 saved = self.store.find(channel, thread, owner)
-            if not saved or not saved["issue_url"]:
+            if not saved or not (saved["issue_url"] or saved["issue_description"]):
                 linked = self.store.linked_thread(owner, channel, thread)
                 if linked:
                     channel, thread = linked["dm_channel"], linked["dm_thread"]
                     saved = self.store.find(channel, thread, owner)
-        if not saved or not saved["issue_url"]:
+        if not saved or not (saved["issue_url"] or saved["issue_description"]):
             raise ValueError("Debug run not found. Use the thread where you started the diagnosis, "
                              "or include the incident or diagnosis DM thread link.")
         return channel, thread, saved
@@ -840,7 +889,10 @@ class Manager:
         key = channel, thread
         if key in self.report_tasks:
             raise ValueError("An RCA draft is already running for this debug thread.")
-        session = Session(self, channel, thread, saved["issue_url"], saved["target_ts"], owner=owner)
+        session = Session(
+            self, channel, thread, saved["issue_url"], saved["target_ts"], owner=owner,
+            description=saved["issue_description"],
+        )
         task = asyncio.create_task(self.draft_rca(session, findings))
         self.report_tasks[key] = task
         task.add_done_callback(self._task_done)
@@ -870,6 +922,7 @@ class Manager:
             guide = (self.config.root / "docs/report_agent_in_slack.md").read_text(encoding="utf-8")
             evidence = json.dumps({
                 "incident_permalink": session.url,
+                "issue_description": session.description,
                 "requester_messages": history,
                 "diagnosis_findings_and_followups": findings,
             }, ensure_ascii=False)

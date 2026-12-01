@@ -341,6 +341,35 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             "mention": "Please explain", "earlier_messages": [],
         })
 
+    async def test_latest_incident_uses_recent_messages_from_the_mentioned_channel(self):
+        self.bot.conversations_history = AsyncMock(return_value={"messages": [
+            {"ts": "1794800003.000001", "text": "After the mention"},
+            {"ts": "1794800000.000001", "text": "Incident: checkout unavailable"},
+        ]})
+        self.manager.mention({
+            "user": "U123", "channel": "C999", "ts": "1794800001.000001",
+            "text": "<@UBOT> what latest incident?",
+        }, "latest-incident", "UBOT")
+        await until(lambda: not self.manager.mention_tasks)
+
+        self.bot.conversations_history.assert_awaited_once_with(
+            channel="C999", latest="1794800001.000001", limit=15,
+        )
+        client = FakeCodex.instances[0]
+        self.assertTrue(client.text_only)
+        self.assertIn("Answer incident lookups here", client.instructions)
+        self.assertEqual(json.loads(client.texts[0])["recent_channel_messages"], [
+            {
+                "text": "Incident: checkout unavailable",
+                "permalink": URL.replace("C123", "C999"),
+            },
+        ])
+        self.assertEqual(
+            [(post["channel"], post["thread_ts"]) for post in self.bot.posts],
+            [("C999", "1794800001.000001")],
+        )
+        self.assertFalse(self.user.reads)
+
     async def test_mention_debug_and_report_from_same_thread_or_link(self):
         class PreliminaryCodex(FakeCodex):
             async def turn(self, text):
@@ -383,6 +412,55 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
                          [("D123", dm_thread)] * 3)
         for client in FakeCodex.instances[1:]:
             self.assertIn("one check is still open", client.texts[0])
+
+    async def test_mention_debug_from_description_starts_and_resumes_private_diagnosis(self):
+        self.bot.conversations_open = AsyncMock(return_value={"channel": {"id": "D123"}})
+        origin = "1794800002.000001"
+        mention = {"user": "U123", "channel": "C999", "ts": origin}
+        self.manager.mention({**mention, "text": "<@UBOT> debug"}, "empty", "UBOT")
+        self.manager.mention(
+            {**mention, "text": f"<@UBOT> debug on <{URL.replace('C123', 'C999')}|incident>"},
+            "outside-channel", "UBOT",
+        )
+        await until(lambda: not self.manager.mention_tasks)
+        self.bot.conversations_open.assert_not_awaited()
+        self.assertTrue(any("issue description" in post["text"] for post in self.bot.posts))
+        self.assertTrue(any("issue channel is not allowed" in post["text"] for post in self.bot.posts))
+        self.bot.posts.clear()
+
+        description = "hkcwbmid room2 can’t launch Unity game (Deadwood Origin)"
+        debug = {**mention, "text": f"<@UBOT> debug {description}"}
+        self.manager.mention(debug, "start", "UBOT")
+        self.manager.mention(debug, "start", "UBOT")
+        await until(lambda: len(self.bot.posts) == 3)
+        self.bot.conversations_open.assert_awaited_once_with(users="U123")
+        self.assertFalse(self.user.reads)
+        public = [post for post in self.bot.posts if post["channel"] == "C999"]
+        self.assertEqual([(post["thread_ts"], post["text"]) for post in public],
+                         [(origin, "Started the diagnosis in your DM with the agent.")])
+        dm_thread = next(thread for channel, thread in self.manager.sessions if channel == "D123")
+        client = FakeCodex.instances[0]
+        self.assertIn("## Diagnosis sessions", client.instructions)
+        self.assertIn(f"Issue description:\n{description}", client.texts[0])
+        self.assertIn(client.session_id, client.texts[0])
+        self.assertTrue(self.manager.store.findings("D123", dm_thread, "U123"))
+
+        await self.manager.close()
+        await self.manager.message(event("A second game also fails", thread_ts=dm_thread), "followup")
+        await until(lambda: len(FakeCodex.instances) == 2 and FakeCodex.instances[-1].texts)
+        resumed = FakeCodex.instances[-1]
+        self.assertEqual(resumed.resumed_thread, client.thread_id)
+        self.assertIn("## Diagnosis sessions", resumed.instructions)
+        self.assertIn("A second game also fails", resumed.texts[0])
+        await self.manager.finish("U123", "D123", dm_thread)
+        await until(lambda: len(resumed.texts) == 2)
+        self.assertIn("Phase B (Finalize)", resumed.texts[-1])
+
+        self.manager.mention({**mention, "text": "<@UBOT> report"}, "report", "UBOT")
+        await until(lambda: not self.manager.mention_tasks and not self.manager.report_tasks)
+        report = FakeCodex.instances[-1]
+        self.assertTrue(report.text_only)
+        self.assertEqual(json.loads(report.texts[0])["issue_description"], description)
 
     async def test_slash_workflows_use_owned_dm_and_preserve_findings_on_restart(self):
         await self.manager.close()

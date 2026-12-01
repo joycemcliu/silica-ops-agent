@@ -69,7 +69,7 @@ From the toolkit root, validate configuration locally, then run the listener in 
 
 `--check` validates paths, token formats, and local Codex configuration. The running listener verifies the Slack workspace and user token owner.
 
-1. Start a diagnosis with an incident permalink. Confirm the bot reads the parent thread and posts findings in the requester's DM. For an incident reply, copy its full link with `thread_ts`.
+1. Start a diagnosis by mentioning the bot with `debug` and an issue description. Confirm the bot investigates the description and posts findings in the requester's DM. Repeat with an incident permalink and confirm the bot reads the parent thread. For an incident reply, copy its full link with `thread_ts`.
 2. Request a harmless operation that requires sandbox approval. Confirm Slack shows the operation and working directory, waits for the requester, and honors approval or denial.
 3. Run `/debrief` and confirm cleanup and the final report appear in the original DM. For an authorized documentation update, verify the PR and worktree cleanup.
 4. Restart the listener and reply in the same DM thread. Confirm the conversation resumes and old approval buttons are inactive.
@@ -88,7 +88,9 @@ PYTHONPATH=slack-debug-agent .venv/bin/python -m unittest discover -s slack-debu
 | `/debrief <slack-thread-permalink>` | Run Phase B in the original diagnosis DM. Use your diagnosis DM link or the linked incident thread.    |
 | `/report <slack-thread-permalink>`  | Draft an RCA from saved findings in the original diagnosis DM. The **Draft RCA** button does the same. |
 
-Send a top-level DM for a general chat. In channels the bot has joined, mention it directly, or use `@Silica debug agent debug <incident-permalink>` to start a private diagnosis and `@Silica debug agent report` in the linked thread to draft its RCA. See [Slack diagnosis behavior](../diagnose_agent_in_slack.md) and the [RCA workflow](../report_agent_in_slack.md).
+Send a top-level DM or mention the bot directly in a channel for a general chat. In channels the bot has joined, use `@Silica debug agent debug hkcwbmid room2 can’t launch Unity game (Deadwood Origin)` to start a private diagnosis from the description. You can also pass an incident permalink after `debug`. Use `@Silica debug agent report` in the original channel thread to draft its RCA. See [Slack diagnosis behavior](../diagnose_agent_in_slack.md) and the [RCA workflow](../report_agent_in_slack.md).
+
+Ask `@Silica debug agent what’s the latest incident?` in the channel where incidents are reported. The bot uses recent messages from that channel and answers in the Slack thread.
 
 Use **Approve**, **Deny**, or **Others** for sandbox requests. **Others** declines the operation and sends your instructions to the next turn. Approvals expire after ten minutes. Set `SLACK_DEBUG_ACTIVITY=off` to hide progress updates. Set `SLACK_DEBUG_FAST=on` in `service.env` and restart to run Codex in Fast mode (priority service tier: about 2x speed, higher usage).
 

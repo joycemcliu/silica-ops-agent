@@ -45,6 +45,7 @@ class SessionStore:
             CREATE TABLE IF NOT EXISTS sessions (
                 scope TEXT NOT NULL, channel TEXT NOT NULL, slack_thread TEXT NOT NULL,
                 issue_url TEXT NOT NULL, target_ts TEXT NOT NULL, codex_thread TEXT NOT NULL,
+                issue_description TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (scope, channel, slack_thread)
             );
             CREATE TABLE IF NOT EXISTS events (
@@ -67,6 +68,8 @@ class SessionStore:
         columns = {row["name"] for row in self.db.execute("PRAGMA table_info(sessions)")}
         if "active" not in columns:
             self.db.execute("ALTER TABLE sessions ADD COLUMN active INTEGER NOT NULL DEFAULT 0")
+        if "issue_description" not in columns:
+            self.db.execute("ALTER TABLE sessions ADD COLUMN issue_description TEXT NOT NULL DEFAULT ''")
 
     def owner_scope(self, owner):
         # Keep the original owner's keys compatible and bind new keys to both identities.
@@ -85,15 +88,18 @@ class SessionStore:
     def save(self, session):
         with self.db:
             self.db.execute("""
-                INSERT INTO sessions (scope, channel, slack_thread, issue_url, target_ts, codex_thread)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO sessions (
+                    scope, channel, slack_thread, issue_url, target_ts, codex_thread, issue_description
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (scope, channel, slack_thread) DO UPDATE SET
                     issue_url = excluded.issue_url, target_ts = excluded.target_ts,
-                    codex_thread = excluded.codex_thread
+                    codex_thread = excluded.codex_thread,
+                    issue_description = excluded.issue_description
             """, (
                 self.owner_scope(getattr(session, "owner", self.owner)),
                 session.channel, session.thread, session.url, session.target_ts,
-                session.codex.thread_id,
+                session.codex.thread_id, session.description,
             ))
 
     def set_active(self, session, active):
