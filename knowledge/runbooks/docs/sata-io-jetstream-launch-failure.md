@@ -3,12 +3,13 @@ title: SATA I/O stalls disrupt JetStream and Unity launch
 slug: sata-io-jetstream-launch-failure
 services: [nats, experience-conductor, session-server, unity]
 tags: [sata, storage, jetstream, quorum, unity, launch]
-status: reviwed
-last_verified: 2026-11-18
+status: draft
+last_verified:
 applies_to: { nats: "2.15.2 for the health-check and Raft behavior" }
 source_incidents:
   - ../../incidents/2026-11-14-atwiecol-sata-io-unity-launch.md
   - ../../incidents/2026-11-17-atwiecol-jetstream-quorum-loss.md
+  - ../../incidents/2026-11-30-uklonpos-sata-write-cache.md
 ---
 
 ## Symptoms
@@ -53,6 +54,8 @@ The query/command shapes below were executed with incident-specific substitution
 
 7. **Compare broker memory at onset with a working window.** Plot the NATS main task's `nomad_client_allocs_memory_usage` and `nomad_client_allocs_memory_max_allocated` in Grafana. Sustained near-limit usage warrants checking the task's cgroup event counters when collected. Use a single container lifetime to compare deltas. Total task usage alone does not establish Go heap growth, reclamation stalls, an OOM kill, or a causal link to the election. Correlate storage and broker lifecycle logs independently.
 
+8. **Compare write-cache policy across peers.** Confirm the mount's backing device first. Read `/sys/block/<device>/queue/write_cache` and inspect the relevant cache-policy units with `systemctl show <unit> -p LoadState -p UnitFileState -p ActiveState -p ExecMainStartTimestamp`. Compare retained host journal messages and AWX worker events by target host. Graph `node_disk_flush_requests_total` alongside completion latency before and after any recorded policy change. An enabled disable unit, missing replacement unit, stopped flushes, and persistent latency support a missed configuration change. Consistent policy across peers and normal latency weaken that hypothesis. Disk model, workload, and kernel evidence still matter. A missing retained worker event leaves the original launch scope unverified.
+
 ## Likely causes
 
 | Cause                                           | Evidence that confirms                                                                                         | Evidence that rules out                                                                         |
@@ -60,6 +63,7 @@ The query/command shapes below were executed with incident-specific substitution
 | Storage timeouts disrupt queue persistence      | Kernel timeout/reset plus broker sync errors, quorum loss and launch-consumer failures at matching times       | Queue/storage progress remains normal while a specific game blocks elsewhere                    |
 | SSD, firmware, controller or driver interaction | Repeatable controlled comparison that changes one component or setting                                         | Similar errors survive that change; no component was isolated in the source incident            |
 | Disk exhaustion                                 | Filesystem capacity at exhaustion and matching no-space failures                                               | Adequate capacity weakens current exhaustion; historic state still needs evidence               |
+| Write-cache configuration diverges after rollout | Live write-through and old policy on the slow host, a recorded write-back change and lower completion latency on a peer | Same cache mode and policy across comparable devices and no timing relationship to the rollout |
 | SATA transmission corruption                    | Growing CRC/PHY errors and matching kernel diagnostics                                                         | Zero counters weaken this mechanism but do not eliminate every physical/power fault             |
 | Individual launch consumer lacks quorum         | Other handlers receive the same launch while the exact consumer reports lost quorum and has no handled command | Affected handler receives and processes that command, after which submission or execution fails |
 | Memory pressure affects replication             | Task memory event or stall counters increase alongside lag on the affected replicas                            | Stable task headroom and pressure counters through the episode weaken this cause                |
@@ -106,3 +110,5 @@ For I/O attribution, distinguish completed bytes/operations from submitted workl
 
 - Live advisory ingestion, diagnostic sampler records, exporter discovery and Grafana alert delivery are not-checked. The monitoring code and local rendering, fixture and compatibility checks are recorded in the follow-up incident.
 - The exact voting peers and initiating cause of the isolated launch consumer's quorum loss are unverified. A Raft group observed after recovery does not establish its identity during the outage.
+
+- For a host left in write-through mode, the original rollout scope, the reason for exclusion, and the effect of a future policy change remain unverified. A peer comparison does not isolate hardware or the initiating workload.
