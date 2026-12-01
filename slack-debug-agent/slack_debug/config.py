@@ -37,6 +37,7 @@ class Config:
     activity_mode: str = "summary"
     session_db: Path | str | None = None
     allowed_users: frozenset[str] = frozenset()
+    fast: bool = False
 
     def allows(self, user):
         return user in self.allowed_users
@@ -66,6 +67,9 @@ class Config:
         activity_mode = os.environ.get("SLACK_DEBUG_ACTIVITY", "summary").strip()
         if activity_mode not in ("off", "summary"):
             raise ValueError("SLACK_DEBUG_ACTIVITY must be off or summary.")
+        fast = os.environ.get("SLACK_DEBUG_FAST", "off").strip().lower()
+        if fast not in ("on", "off"):
+            raise ValueError("SLACK_DEBUG_FAST must be on or off.")
         token_owner = required("SLACK_USER_TOKEN_OWNER_ID")
         channel = required("SLACK_DEBUG_CHANNEL_ID")
         host = required("SLACK_DEBUG_WORKSPACE_HOST")
@@ -114,7 +118,7 @@ class Config:
                 raise ValueError(f"Expected a {prefix} token in the service environment.")
         return cls(
             root, *repos, home, codex, token_owner, channel, host, *tokens,
-            profile, profile_config, activity_mode, allowed_users=allowed_users,
+            profile, profile_config, activity_mode, allowed_users=allowed_users, fast=fast == "on",
         )
 
     def child_environment(self):

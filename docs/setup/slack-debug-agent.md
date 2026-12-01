@@ -90,7 +90,7 @@ PYTHONPATH=slack-debug-agent .venv/bin/python -m unittest discover -s slack-debu
 
 Send a top-level DM for a general chat. In channels the bot has joined, mention it directly, or use `@Silica debug agent debug <incident-permalink>` to start a private diagnosis and `@Silica debug agent report` in the linked thread to draft its RCA. See [Slack diagnosis behavior](../diagnose_agent_in_slack.md) and the [RCA workflow](../report_agent_in_slack.md).
 
-Use **Approve**, **Deny**, or **Others** for sandbox requests. **Others** declines the operation and sends your instructions to the next turn. Approvals expire after ten minutes. Set `SLACK_DEBUG_ACTIVITY=off` to hide progress updates.
+Use **Approve**, **Deny**, or **Others** for sandbox requests. **Others** declines the operation and sends your instructions to the next turn. Approvals expire after ten minutes. Set `SLACK_DEBUG_ACTIVITY=off` to hide progress updates. Set `SLACK_DEBUG_FAST=on` in `service.env` and restart to run Codex in Fast mode (priority service tier: about 2x speed, higher usage).
 
 To stop a running agent immediately, press **⏹ Stop** on its activity message or reply `stop` in the thread. The listener interrupts the current Codex turn, declines any pending approval, and keeps the session so a later reply continues it. After a restart, the listener posts a restart notice in each thread whose session it interrupted. Reply in the original Slack thread to continue after idle shutdown, a pause, or a restart. Pending requests and queued replies must be reissued. Keep `SLACK_DEBUG_CODEX_HOME` stable and protect it along with `slack-debug-agent/state/sessions.sqlite3`, which stores Slack thread mappings and findings.
 

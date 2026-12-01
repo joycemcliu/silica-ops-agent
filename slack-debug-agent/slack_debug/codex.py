@@ -116,6 +116,8 @@ class Codex:
             "developerInstructions": instructions,
             "config": overrides,
         }
+        if self.config.fast:
+            params["serviceTier"] = "priority"  # Codex "Fast": about 2x speed, more usage
         if resume_thread:
             params["threadId"] = resume_thread
             params["excludeTurns"] = True
