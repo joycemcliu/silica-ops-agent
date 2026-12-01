@@ -74,6 +74,18 @@ async def run(config):
         except ValueError as error:
             await respond(str(error))
 
+    @app.action("debug_finish")
+    async def finish(ack, body, respond):
+        await ack()
+        try:
+            await manager.finish(
+                body.get("user", {}).get("id"),
+                body.get("channel", {}).get("id"),
+                body["actions"][0]["value"],
+            )
+        except ValueError as error:
+            await respond(str(error))
+
     @app.action("debug_approve")
     @app.action("debug_deny")
     @app.action("debug_other")
@@ -96,6 +108,7 @@ async def run(config):
         loop.add_signal_handler(sig, stop.set)
     try:
         await handler.connect_async()
+        await manager.announce_restart()
         await stop.wait()
     finally:
         await manager.close()

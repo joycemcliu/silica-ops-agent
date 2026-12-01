@@ -83,6 +83,9 @@ class Codex:
             "features": {
                 **self.config.profile_config.get("features", {}),
                 "hooks": False,
+                # ChatGPT account connectors (e.g. codex_apps GitHub) are not part of the toolkit.
+                "apps": False,
+                "plugins": False,
                 "multi_agent": False,
                 "multi_agent_v2": False,
             },

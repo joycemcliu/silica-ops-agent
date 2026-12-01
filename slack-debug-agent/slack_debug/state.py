@@ -64,6 +64,9 @@ class SessionStore:
                 PRIMARY KEY (scope, source_channel, source_thread)
             );
         """)
+        columns = {row["name"] for row in self.db.execute("PRAGMA table_info(sessions)")}
+        if "active" not in columns:
+            self.db.execute("ALTER TABLE sessions ADD COLUMN active INTEGER NOT NULL DEFAULT 0")
 
     def owner_scope(self, owner):
         # Keep the original owner's keys compatible and bind new keys to both identities.
@@ -81,11 +84,36 @@ class SessionStore:
 
     def save(self, session):
         with self.db:
-            self.db.execute("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?, ?)", (
+            self.db.execute("""
+                INSERT INTO sessions (scope, channel, slack_thread, issue_url, target_ts, codex_thread)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (scope, channel, slack_thread) DO UPDATE SET
+                    issue_url = excluded.issue_url, target_ts = excluded.target_ts,
+                    codex_thread = excluded.codex_thread
+            """, (
                 self.owner_scope(getattr(session, "owner", self.owner)),
                 session.channel, session.thread, session.url, session.target_ts,
                 session.codex.thread_id,
             ))
+
+    def set_active(self, session, active):
+        with self.db:
+            self.db.execute(
+                "UPDATE sessions SET active = ? WHERE scope = ? AND channel = ? AND slack_thread = ?",
+                (int(active), self.owner_scope(session.owner), session.channel, session.thread),
+            )
+
+    def take_interrupted(self, owners):
+        """Return and clear sessions that were running when the previous listener stopped."""
+        scopes = [self.owner_scope(owner) for owner in {self.owner, *owners}]
+        marks = ",".join("?" * len(scopes))
+        with self.db:
+            rows = self.db.execute(
+                f"SELECT channel, slack_thread FROM sessions WHERE active = 1 AND scope IN ({marks})",
+                scopes,
+            ).fetchall()
+            self.db.execute(f"UPDATE sessions SET active = 0 WHERE active = 1 AND scope IN ({marks})", scopes)
+        return rows
 
     def find(self, channel, thread, owner=None):
         return self.db.execute(

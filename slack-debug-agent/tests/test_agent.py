@@ -412,7 +412,9 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             await self.manager.command(command, respond)
             self.bot.conversations_open.assert_awaited_once_with(users="U456")
             await until(lambda: len(self.bot.posts) == 3)
-            button = self.bot.posts[-1]["blocks"][-1]["elements"][0]
+            elements = self.bot.posts[-1]["blocks"][-1]["elements"]
+            self.assertEqual([e["action_id"] for e in elements], ["debug_finish", "debug_draft_rca"])
+            button = elements[-1]
             self.assertEqual(button["action_id"], "debug_draft_rca")
             self.assertEqual(button["value"], root_ts)
             with self.assertRaisesRegex(ValueError, "not found"):

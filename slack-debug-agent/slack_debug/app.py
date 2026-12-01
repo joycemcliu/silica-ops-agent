@@ -260,6 +260,12 @@ class Approval:
     message_ts: str = ""
 
 
+FINISH_PROMPT = (
+    "Run Phase B (Finalize) from docs/diagnose_agent.md for this diagnosis, "
+    "including steps 6–9. Follow the diagnosis permissions. Stop after Phase B."
+)
+
+
 class Session:
     def __init__(self, manager, channel, thread, url, target_ts, resume_thread=None, *, owner=None):
         self.manager, self.channel, self.thread = manager, channel, thread
@@ -354,6 +360,7 @@ class Session:
 
     async def run(self):
         failure = None
+        interrupted = False
         try:
             if self.resume_thread:
                 await self.manager.post(
@@ -385,6 +392,7 @@ class Session:
             else:
                 text = await self.inputs.get()
             self.manager.store.save(self)
+            self.manager.store.set_active(self, True)
             while True:
                 answer = await self.codex.turn(text)
                 await self.activity.rotate()
@@ -404,10 +412,14 @@ class Session:
         except TimeoutError:
             failure = "operation timed out"
         except asyncio.CancelledError:
+            interrupted = True
             raise
         except Exception as error:
             failure = safe_error(error)
         finally:
+            # A cancelled run stays active so the next listener can announce the restart.
+            if not interrupted:
+                self.manager.store.set_active(self, False)
             for approval in self.manager.approvals.values():
                 if approval.session is self and not approval.future.done():
                     approval.future.cancel()
@@ -468,15 +480,21 @@ class Manager:
         )
         blocks = report_blocks(text, limit=49 if draft_action else 50)
         if draft_action:
-            blocks.append({
-                "type": "actions",
-                "elements": [{
+            elements = []
+            if not text.lstrip().startswith("✅"):
+                elements.append({
                     "type": "button",
-                    "text": {"type": "plain_text", "text": "Draft RCA"},
-                    "action_id": "debug_draft_rca",
+                    "text": {"type": "plain_text", "text": "Finish (cleanup, runbook PR, debrief)"},
+                    "action_id": "debug_finish",
                     "value": session.thread,
-                }],
+                })
+            elements.append({
+                "type": "button",
+                "text": {"type": "plain_text", "text": "Draft RCA"},
+                "action_id": "debug_draft_rca",
+                "value": session.thread,
             })
+            blocks.append({"type": "actions", "elements": elements})
         return await self.post_answer(session.channel, session.thread, text, blocks)
 
     async def post_answer(self, channel, thread, text, blocks):
@@ -603,7 +621,35 @@ class Manager:
             )
         return await self.bot_client.chat_update(ts=ts, **payload)
 
+    async def announce_restart(self):
+        rows = self.store.take_interrupted(self.config.allowed_users)
+        for row in rows:
+            session = Session(self, row["channel"], row["slack_thread"], "", "")
+            try:
+                await self.post(
+                    session,
+                    "🔄 Silica debug agent restarted. This session was interrupted; a running "
+                    "command may have stopped or finished without reporting. Reply in this "
+                    "thread to resume from the saved conversation.",
+                )
+            except Exception as error:
+                LOG.warning("Restart notice failed (%s)", type(error).__name__)
+
+    async def thread_deleted(self, event):
+        # Slack posts replies to a deleted thread root as top-level DM messages.
+        channel, root = event.get("channel", ""), event.get("deleted_ts")
+        session = self.sessions.get((channel, root))
+        owner = (event.get("previous_message") or {}).get("user")
+        if session is None or session.owner != owner or not session.task:
+            return
+        session.task.cancel()
+        await asyncio.gather(session.task, return_exceptions=True)
+        self.store.set_active(session, False)
+
     async def message(self, event, event_id, bot_user_id=None):
+        if event.get("subtype") == "message_deleted" and event.get("channel_type") == "im":
+            await self.thread_deleted(event)
+            return
         owner = event.get("user")
         if (
             not self.config.allows(owner)
@@ -714,16 +760,20 @@ class Manager:
                     session = await self.thread_session(channel, thread, owner, resume=True)
                     if session is None:
                         raise ValueError("Debug run is unavailable. Try again from your diagnosis DM.")
-                    session.inputs.put_nowait(
-                        "Run Phase B (Finalize) from docs/diagnose_agent.md for this diagnosis, "
-                        "including steps 6–9. Follow the diagnosis permissions. Stop after Phase B."
-                    )
+                    session.inputs.put_nowait(FINISH_PROMPT)
                     await respond("Queued Phase B finalization in the original debug DM thread.")
                 else:
                     self.queue_rca(owner, channel, thread)
                     await respond("Drafting the RCA in the original debug DM thread.")
         except Exception as error:
             await respond(safe_error(error))
+
+    async def finish(self, owner, channel, thread):
+        channel, thread, _ = self.diagnosis_target(owner, channel, thread)
+        session = await self.thread_session(channel, thread, owner, resume=True)
+        if session is None:
+            raise ValueError("Debug run is unavailable. Try again from your diagnosis DM.")
+        session.inputs.put_nowait(FINISH_PROMPT)
 
     def diagnosis_target(self, owner, channel, thread):
         saved = None

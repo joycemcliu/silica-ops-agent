@@ -56,6 +56,34 @@ class PersistenceTests(unittest.IsolatedAsyncioTestCase):
         saved = second.store.find("D123", event()["ts"])
         self.assertEqual(saved["codex_thread"], previous.thread_id)
 
+    async def test_restart_notice_goes_to_interrupted_threads_once(self):
+        first = self.manager()
+        await first.message(event(), "initial")
+        await until(lambda: len(first.bot_client.posts) == 2)
+        await first.close()
+        second = self.manager()
+        await second.announce_restart()
+        self.assertEqual(len(second.bot_client.posts), 1)
+        self.assertEqual(second.bot_client.posts[0]["thread_ts"], event()["ts"])
+        self.assertIn("restarted", second.bot_client.posts[0]["text"])
+        await second.announce_restart()
+        self.assertEqual(len(second.bot_client.posts), 1)
+
+    async def test_deleting_the_thread_root_stops_its_session_silently(self):
+        manager = self.manager()
+        await manager.message(event(), "initial")
+        await until(lambda: len(manager.bot_client.posts) == 2)
+        posts = len(manager.bot_client.posts)
+        await manager.message({
+            "subtype": "message_deleted", "channel_type": "im", "channel": "D123",
+            "deleted_ts": event()["ts"], "previous_message": {"user": "U123"},
+        }, "deleted")
+        self.assertFalse(manager.sessions)
+        self.assertEqual(len(manager.bot_client.posts), posts)
+        second = self.manager()
+        await second.announce_restart()
+        self.assertEqual(second.bot_client.posts, [])
+
     async def test_plain_dm_starts_chat_and_thread_replies_resume_it(self):
         class ChatCodex(FakeCodex):
             async def turn(self, text):
