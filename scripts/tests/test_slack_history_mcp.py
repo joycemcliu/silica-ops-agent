@@ -7,7 +7,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
-SCRIPT = Path(__file__).resolve().parents[1] / "slack-history-mcp.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "mcp-servers/slack-history-mcp/slack-history-mcp.py"
 spec = importlib.util.spec_from_file_location("slack_history_mcp", SCRIPT)
 server = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(server)
@@ -26,6 +26,13 @@ class FakeClient:
 
 
 class SlackHistoryTests(unittest.TestCase):
+    def test_tools_advertise_read_only_access(self):
+        tools = asyncio.run(server.mcp.list_tools())
+        annotations = {tool.name: tool.annotations for tool in tools}
+        for name in ("get_thread", "get_channel_history", "search_messages"):
+            with self.subTest(tool=name):
+                self.assertIs(annotations[name].readOnlyHint, True)
+
     def test_permalink_parsing(self):
         url = "https://w.slack.com/archives/C123ABC/p1700000002000000?thread_ts=1700000001.000000&cid=C123ABC"
         self.assertEqual(

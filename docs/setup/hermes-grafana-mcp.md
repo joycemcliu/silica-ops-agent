@@ -36,7 +36,7 @@ Choose the configuration scope:
 - **All local profiles:** use `/etc/hermes/config.yaml` on installations supporting managed-scope configuration. This shared layer takes precedence over profile settings. If the Hermes process has `HERMES_MANAGED_DIR` set, use `config.yaml` in that directory instead. Apply the shared configuration on each host running agents.
 - **One profile:** use `~/.hermes/profiles/<profile>/config.yaml`, or `~/.hermes/config.yaml` for the default profile. Updating the default profile does not configure every named profile. For a custom Hermes home, use that home's `config.yaml`.
 
-Use `grafana_mcp_ops_dev` and `grafana_mcp_ops_prod` consistently as server names. Remove obsolete `sandbox_dev_grafana` and `sandbox_prod_grafana` definitions from affected profiles to avoid duplicate registrations. Server names are configuration labels; the forwarding script does not create DNS aliases for them.
+Use `grafana_mcp_ops_dev` and `grafana_mcp_ops_prod` consistently as MCP server names.
 
 Ensure the worker's tool selection enables the configured MCP tools as well.
 

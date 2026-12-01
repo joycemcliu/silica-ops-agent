@@ -11,6 +11,10 @@ class ApprovalPaused(Exception):
     """End the active turn without sending an approval decision."""
 
 
+class TurnInterrupted(Exception):
+    """The user stopped the active turn."""
+
+
 class Codex:
     def __init__(self, config, on_request, on_notification=None):
         self.config = config
@@ -24,8 +28,12 @@ class Codex:
         self.reader = None
         self.stderr = None
         self.items = {}
+        self.turn_id = None
 
-    async def start(self, instructions, resume_thread=None):
+    async def start(self, instructions, resume_thread=None, *, text_only=False, cwd=None):
+        cwd = cwd or self.config.root
+        approval = "never" if text_only else "on-request"
+        sandbox = "read-only" if text_only else "workspace-write"
         self.process = await asyncio.create_subprocess_exec(
             self.config.codex_bin,
             "app-server",
@@ -37,11 +45,11 @@ class Codex:
             "--disable",
             "multi_agent_v2",
             "-c",
-            'approval_policy="on-request"',
+            f'approval_policy="{approval}"',
             "-c",
             'approvals_reviewer="user"',
             "-c",
-            'sandbox_mode="workspace-write"',
+            f'sandbox_mode="{sandbox}"',
             "-c",
             "sandbox_workspace_write.network_access=false",
             "-c",
@@ -50,7 +58,7 @@ class Codex:
             "sandbox_workspace_write.exclude_tmpdir_env_var=true",
             "-c",
             "sandbox_workspace_write.exclude_slash_tmp=true",
-            cwd=self.config.root,
+            cwd=cwd,
             env=self.config.child_environment(),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
@@ -67,9 +75,9 @@ class Codex:
         # Apply the profile through the thread configuration to overlay the base home config.
         overrides = {
             **self.config.profile_config,
-            "approval_policy": "on-request",
+            "approval_policy": approval,
             "approvals_reviewer": "user",
-            "sandbox_mode": "workspace-write",
+            "sandbox_mode": sandbox,
             "sandbox_workspace_write": {
                 **self.config.profile_config.get("sandbox_workspace_write", {}),
                 "network_access": False,
@@ -80,23 +88,41 @@ class Codex:
             "features": {
                 **self.config.profile_config.get("features", {}),
                 "hooks": False,
+                # ChatGPT account connectors (e.g. codex_apps GitHub) are not part of the toolkit.
+                "apps": False,
+                "plugins": False,
                 "multi_agent": False,
                 "multi_agent_v2": False,
             },
         }
+        if text_only:
+            effective = await self.call("config/read", {"cwd": str(cwd)})
+            servers = {
+                **(effective["config"].get("mcp_servers") or {}),
+                **overrides.get("mcp_servers", {}),
+            }
+            overrides["mcp_servers"] = {name: {"enabled": False} for name in servers}
+            overrides["web_search"] = "disabled"
+            overrides["project_doc_max_bytes"] = 0
+            overrides["features"].update(
+                shell_tool=False, apply_patch_freeform=False, view_image=False,
+                apps=False, plugins=False, skill_mcp_dependency_install=False,
+            )
         params = {
-            "cwd": str(self.config.root),
-            "approvalPolicy": "on-request",
+            "cwd": str(cwd),
+            "approvalPolicy": approval,
             "approvalsReviewer": "user",
-            "sandbox": "workspace-write",
+            "sandbox": sandbox,
             "developerInstructions": instructions,
             "config": overrides,
         }
+        if self.config.fast:
+            params["serviceTier"] = "priority"  # Codex "Fast": about 2x speed, more usage
         if resume_thread:
             params["threadId"] = resume_thread
             params["excludeTurns"] = True
         else:
-            params["ephemeral"] = False
+            params["ephemeral"] = text_only
         result = await self.call("thread/resume" if resume_thread else "thread/start", params)
         self.thread_id = result["thread"]["id"]
         if resume_thread and self.thread_id != resume_thread:
@@ -196,6 +222,10 @@ class Codex:
         while await self.process.stderr.read(8192):
             pass
 
+    async def interrupt(self):
+        if self.turn_id:
+            await self.call("turn/interrupt", {"threadId": self.thread_id, "turnId": self.turn_id})
+
     async def turn(self, text):
         self.items.clear()
         result = await self.call(
@@ -205,7 +235,7 @@ class Codex:
                 "input": [{"type": "text", "text": text}],
             },
         )
-        turn_id = result["turn"]["id"]
+        turn_id = self.turn_id = result["turn"]["id"]
         answer = []
         while True:
             message = await self.events.get()
@@ -224,6 +254,8 @@ class Codex:
                     answer.append(item["text"])
             elif method == "turn/completed" and params["turn"]["id"] == turn_id:
                 turn = params["turn"]
+                if turn["status"] == "interrupted":
+                    raise TurnInterrupted
                 if turn["status"] != "completed":
                     raise RuntimeError(
                         (turn.get("error") or {}).get("message", f"turn {turn['status']}")
@@ -233,6 +265,7 @@ class Codex:
                 return "\n\n".join(answer)
 
     async def close(self):
+        self.turn_id = None
         if self.process:
             # Kill the whole session process group, including commands and tunnels it owns.
             with contextlib.suppress(ProcessLookupError):

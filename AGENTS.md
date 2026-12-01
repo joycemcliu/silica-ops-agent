@@ -23,3 +23,4 @@ When troubleshooting or diagnosing a Silica environment issue, read and follow [
 - References and links to setup guides must stay within `docs/setup/`; do not add them to files outside that directory.
 - For scripts in [scripts/](scripts/), prefer Bash or Python, or use another language when appropriate. Keep each script in a single language where practical and preserve its existing language when extending it.
 - Keep the [Diagnose Agent instructions](docs/diagnose_agent.md) focused on diagnosis workflows and minimal usage.
+- for mcp-server development, following `docs/skills/mcp-server-development.md`

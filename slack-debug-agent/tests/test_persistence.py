@@ -1,3 +1,4 @@
+import asyncio
 import dataclasses
 import stat
 import tempfile
@@ -9,6 +10,7 @@ from unittest.mock import patch
 from test_agent import URL, FakeCodex, Slack, config, event, until
 
 from slack_debug.app import Manager, Session
+from slack_debug.codex import TurnInterrupted
 from slack_debug.state import SessionStore
 
 
@@ -55,6 +57,57 @@ class PersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(p["thread_ts"] == event()["ts"] for p in second.bot_client.posts))
         saved = second.store.find("D123", event()["ts"])
         self.assertEqual(saved["codex_thread"], previous.thread_id)
+
+    async def test_restart_notice_goes_to_interrupted_threads_once(self):
+        first = self.manager()
+        await first.message(event(), "initial")
+        await until(lambda: len(first.bot_client.posts) == 2)
+        await first.close()
+        second = self.manager()
+        await second.announce_restart()
+        self.assertEqual(len(second.bot_client.posts), 1)
+        self.assertEqual(second.bot_client.posts[0]["thread_ts"], event()["ts"])
+        self.assertIn("restarted", second.bot_client.posts[0]["text"])
+        await second.announce_restart()
+        self.assertEqual(len(second.bot_client.posts), 1)
+
+    async def test_stop_interrupts_running_turn_and_session_continues(self):
+        class Slow(FakeCodex):
+            interrupted = None
+
+            async def turn(self, text):
+                self.texts.append(text)
+                self.interrupted = asyncio.Event()
+                await self.interrupted.wait()
+                raise TurnInterrupted
+
+            async def interrupt(self):
+                self.interrupted.set()
+
+        manager = Manager(self.settings, Slack(), Slack(), Slow)
+        self.managers.append(manager)
+        await manager.message(event(), "initial")
+        await until(lambda: manager.sessions[("D123", event()["ts"])].running)
+        await manager.message(event("stop", thread_ts=event()["ts"]), "stop-1")
+        await until(lambda: any("Stopped" in p["text"] for p in manager.bot_client.posts))
+        self.assertIn(("D123", event()["ts"]), manager.sessions)
+        with self.assertRaisesRegex(ValueError, "Nothing is running"):
+            await manager.stop("U123", "D123", event()["ts"])
+
+    async def test_deleting_the_thread_root_stops_its_session_silently(self):
+        manager = self.manager()
+        await manager.message(event(), "initial")
+        await until(lambda: len(manager.bot_client.posts) == 2)
+        posts = len(manager.bot_client.posts)
+        await manager.message({
+            "subtype": "message_deleted", "channel_type": "im", "channel": "D123",
+            "deleted_ts": event()["ts"], "previous_message": {"user": "U123"},
+        }, "deleted")
+        self.assertFalse(manager.sessions)
+        self.assertEqual(len(manager.bot_client.posts), posts)
+        second = self.manager()
+        await second.announce_restart()
+        self.assertEqual(second.bot_client.posts, [])
 
     async def test_plain_dm_starts_chat_and_thread_replies_resume_it(self):
         class ChatCodex(FakeCodex):

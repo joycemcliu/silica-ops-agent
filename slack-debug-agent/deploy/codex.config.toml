@@ -12,5 +12,8 @@ exclude_slash_tmp = true
 
 [features]
 hooks = false
+# Disable ChatGPT account connectors such as the codex_apps GitHub app.
+apps = false
+plugins = false
 multi_agent = false
 multi_agent_v2 = false

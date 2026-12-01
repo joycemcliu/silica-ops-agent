@@ -6,7 +6,7 @@ tags: [slack, mcp, hermes, codex, setup]
 
 # Set up the Slack history MCP server
 
-`scripts/slack-history-mcp.py` is a read-only stdio MCP server. It gives local Codex or Hermes sessions the Slack thread reading that the Slack listener already has. It exposes `get_thread`, `get_channel_history`, and `search_messages`, and never posts.
+`mcp-servers/slack-history-mcp/slack-history-mcp.py` is a read-only stdio MCP server. It gives local Codex or Hermes sessions the Slack thread reading that the Slack listener already has. It exposes `get_thread`, `get_channel_history`, and `search_messages`, and never posts.
 
 ## Prerequisites
 
@@ -18,7 +18,7 @@ tags: [slack, mcp, hermes, codex, setup]
 From the repository root, install the pinned dependencies:
 
 ```bash
-uv pip install --python .venv/bin/python -r scripts/requirements-slack-history-mcp.txt
+uv pip install --python .venv/bin/python -r mcp-servers/slack-history-mcp/requirements.txt
 ```
 
 Add the server to the agent's MCP configuration, preserving existing servers. Use absolute paths. Hermes (`config.yaml`):
@@ -27,7 +27,7 @@ Add the server to the agent's MCP configuration, preserving existing servers. Us
 mcp_servers:
   slack_history:
     command: /ABS/PATH/silica-ops-agent/.venv/bin/python
-    args: [/ABS/PATH/silica-ops-agent/scripts/slack-history-mcp.py]
+    args: [/ABS/PATH/silica-ops-agent/mcp-servers/slack-history-mcp/slack-history-mcp.py]
     env:
       SLACK_HISTORY_TOKEN_FILE: /ABS/PATH/.local/secrets/slack-history-token
       SLACK_HISTORY_CHANNELS: C0123456789 # optional allowlist, comma-separated
@@ -38,22 +38,21 @@ Codex (`~/.codex/config.toml`):
 ```toml
 [mcp_servers.slack_history]
 command = "/ABS/PATH/silica-ops-agent/.venv/bin/python"
-args = ["/ABS/PATH/silica-ops-agent/scripts/slack-history-mcp.py"]
+args = ["/ABS/PATH/silica-ops-agent/mcp-servers/slack-history-mcp/slack-history-mcp.py"]
 env = { SLACK_HISTORY_TOKEN_FILE = "/ABS/PATH/.local/secrets/slack-history-token", SLACK_HISTORY_CHANNELS = "C0123456789" }
 ```
 
-Store the token alone in a file outside the repository, for example `install -m 600 /dev/null ~/.local/secrets/slack-history-token`, then paste it in. Keep the token out of MCP configs. `SLACK_HISTORY_TOKEN` also works but puts the secret in config. Set `SLACK_HISTORY_CHANNELS` to limit readable channels (the escalation channel at minimum).
+Store the token alone in a file outside the repository, for example `install -m 600 /dev/null ~/.local/secrets/slack-history-token`, then paste it in. Keep the token out of MCP configs.
 
 ## Run once on a long-running host (optional)
 
 Instead of a stdio server per machine, run it as streamable HTTP on the WSL host and point other machines at it. The Slack token then lives only on that host.
 
-Run `scripts/bootstrap-wsl-host.sh` to do all of this in one step (needs `uv` and systemd; it stops and tells you if `~/.local/secrets/slack-history-token` is missing). Add `--harness` to also run `harness global` and `harness use`. The manual steps are:
+Run `scripts/bootstrap-wsl-host.sh` to install or refresh Slack History. It needs `uv`, systemd, and `~/.local/secrets/slack-history-token`. Add `--harness` to also run `harness global` and `harness use`. For a manual Slack History install in `~/silica-ops-agent`, run the following commands.
 
 ```bash
 install -m 600 /dev/null ~/.local/secrets/slack-history-mcp-http-token   # paste a long random string
-mkdir -p ~/.config/systemd/user && cp scripts/slack-history-mcp.service ~/.config/systemd/user/
-# set SLACK_HISTORY_CHANNELS in scripts/slack-history-mcp.env (KEY=value), then:
+mkdir -p ~/.config/systemd/user && cp mcp-servers/slack-history-mcp/slack-history-mcp.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now slack-history-mcp
 loginctl enable-linger "$USER"
 ```
@@ -63,7 +62,7 @@ The unit listens on `0.0.0.0:60010/mcp` and rejects requests without `Authorizat
 ## Verification
 
 ```bash
-.venv/bin/python scripts/slack-history-mcp.py --check
+.venv/bin/python mcp-servers/slack-history-mcp/slack-history-mcp.py --check
 .venv/bin/python -m unittest scripts/tests/test_slack_history_mcp.py
 ```
 

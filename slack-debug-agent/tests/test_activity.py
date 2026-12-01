@@ -111,7 +111,8 @@ class ActivityTests(unittest.IsolatedAsyncioTestCase):
         await self.feed(type="commandExecution", commandActions=[{"type": "read", "name": "AGENTS.md"}])
         await until(lambda: len(self.bot.posts) == 1)
         initial = self.bot.posts[0]
-        plain, execution, explored = initial["blocks"]
+        plain, execution, explored, stop = initial["blocks"]
+        self.assertEqual(stop["elements"][0]["action_id"], "debug_stop")
         self.assertEqual(plain["text"]["text"], commentary)
         self.assertEqual(execution["type"], "rich_text")
         label, code = execution["elements"]
@@ -130,7 +131,7 @@ class ActivityTests(unittest.IsolatedAsyncioTestCase):
         await self.feed(type="commandExecution", command=literal)
         await until(lambda: len(self.bot.updates) == 1)
         update = self.bot.updates[0]
-        self.assertEqual(update["blocks"][:3], initial["blocks"])
+        self.assertEqual(update["blocks"][:3], initial["blocks"][:3])
         self.assertEqual(update["blocks"][3]["elements"][1]["elements"][0]["text"], literal)
         self.assertEqual(update["ts"], "1")
         self.assertTrue(update["text"].startswith(f"{commentary}\n💻 Ran\n"))
