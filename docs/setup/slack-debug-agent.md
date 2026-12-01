@@ -92,7 +92,7 @@ Send a top-level DM for a general chat. In channels the bot has joined, mention 
 
 Use **Approve**, **Deny**, or **Others** for sandbox requests. **Others** declines the operation and sends your instructions to the next turn. Approvals expire after ten minutes. Set `SLACK_DEBUG_ACTIVITY=off` to hide progress updates.
 
-After a restart, the listener posts a restart notice in each thread whose session it interrupted. Reply in the original Slack thread to continue after idle shutdown, a pause, or a restart. Pending requests and queued replies must be reissued. Keep `SLACK_DEBUG_CODEX_HOME` stable and protect it along with `slack-debug-agent/state/sessions.sqlite3`, which stores Slack thread mappings and findings.
+To stop a running agent immediately, press **⏹ Stop** on its activity message or reply `stop` in the thread. The listener interrupts the current Codex turn, declines any pending approval, and keeps the session so a later reply continues it. After a restart, the listener posts a restart notice in each thread whose session it interrupted. Reply in the original Slack thread to continue after idle shutdown, a pause, or a restart. Pending requests and queued replies must be reissued. Keep `SLACK_DEBUG_CODEX_HOME` stable and protect it along with `slack-debug-agent/state/sessions.sqlite3`, which stores Slack thread mappings and findings.
 
 ## Troubleshooting
 

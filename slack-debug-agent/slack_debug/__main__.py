@@ -74,6 +74,18 @@ async def run(config):
         except ValueError as error:
             await respond(str(error))
 
+    @app.action("debug_stop")
+    async def stop(ack, body, respond):
+        await ack()
+        try:
+            await manager.stop(
+                body.get("user", {}).get("id"),
+                body.get("channel", {}).get("id"),
+                body["actions"][0]["value"],
+            )
+        except ValueError as error:
+            await respond(str(error))
+
     @app.action("debug_finish")
     async def finish(ack, body, respond):
         await ack()

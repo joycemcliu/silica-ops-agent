@@ -1,3 +1,4 @@
+import asyncio
 import dataclasses
 import stat
 import tempfile
@@ -9,6 +10,7 @@ from unittest.mock import patch
 from test_agent import URL, FakeCodex, Slack, config, event, until
 
 from slack_debug.app import Manager, Session
+from slack_debug.codex import TurnInterrupted
 from slack_debug.state import SessionStore
 
 
@@ -68,6 +70,29 @@ class PersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("restarted", second.bot_client.posts[0]["text"])
         await second.announce_restart()
         self.assertEqual(len(second.bot_client.posts), 1)
+
+    async def test_stop_interrupts_running_turn_and_session_continues(self):
+        class Slow(FakeCodex):
+            interrupted = None
+
+            async def turn(self, text):
+                self.texts.append(text)
+                self.interrupted = asyncio.Event()
+                await self.interrupted.wait()
+                raise TurnInterrupted
+
+            async def interrupt(self):
+                self.interrupted.set()
+
+        manager = Manager(self.settings, Slack(), Slack(), Slow)
+        self.managers.append(manager)
+        await manager.message(event(), "initial")
+        await until(lambda: manager.sessions[("D123", event()["ts"])].running)
+        await manager.message(event("stop", thread_ts=event()["ts"]), "stop-1")
+        await until(lambda: any("Stopped" in p["text"] for p in manager.bot_client.posts))
+        self.assertIn(("D123", event()["ts"]), manager.sessions)
+        with self.assertRaisesRegex(ValueError, "Nothing is running"):
+            await manager.stop("U123", "D123", event()["ts"])
 
     async def test_deleting_the_thread_root_stops_its_session_silently(self):
         manager = self.manager()

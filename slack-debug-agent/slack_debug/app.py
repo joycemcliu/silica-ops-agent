@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from slack_sdk.errors import SlackApiError
 
-from .codex import ApprovalPaused, Codex
+from .codex import ApprovalPaused, Codex, TurnInterrupted
 from .config import (
     APPROVAL_SECONDS, IDLE_SECONDS, is_debug_request, parse_permalink, slack_message_link,
 )
@@ -190,13 +190,15 @@ class Activity:
         entries, ts, dirty = self.entries.copy(), self.ts, self.dirty
         if rotate:
             self.entries, self.ts = [], None
-        if not dirty:
-            return
+        if not dirty and not (rotate and ts):
+            return  # A closing rotation still has to remove the Stop button.
         self.dirty = False
         self.last = asyncio.get_running_loop().time()
         try:
             async with asyncio.timeout(5):
-                response = await self.session.manager.publish_activity(self.session, ts, entries)
+                response = await self.session.manager.publish_activity(
+                    self.session, ts, entries, stoppable=not rotate
+                )
                 if ts is None and not rotate:
                     self.ts = response["ts"]
         except Exception as error:
@@ -278,8 +280,21 @@ class Session:
         self.codex = None
         self.task = None
         self.approval_paused = False
+        self.running = False
         self.idle_expired = False
         self.activity = Activity(self, manager.config.activity_mode)
+
+    async def stop(self):
+        """Interrupt the active turn now; pending prompts are declined so it can unwind."""
+        if not self.running:
+            return False
+        for approval in self.manager.approvals.values():
+            if approval.session is self and not approval.future.done():
+                approval.future.set_result("decline")
+        if self.question and not self.question.done():
+            self.question.set_result("cancel")
+        await self.codex.interrupt()
+        return True
 
     async def request(self, method, params):
         # One DM reply must answer exactly one interactive request.
@@ -394,11 +409,23 @@ class Session:
             self.manager.store.save(self)
             self.manager.store.set_active(self, True)
             while True:
-                answer = await self.codex.turn(text)
+                self.running = True
+                try:
+                    answer = await self.codex.turn(text)
+                except TurnInterrupted:
+                    answer = None
+                finally:
+                    self.running = False
+                    self.codex.turn_id = None
                 await self.activity.rotate()
-                if self.url:
-                    self.manager.store.save_finding(self, answer)
-                await self.manager.report(self, answer, draft_action=bool(self.url))
+                if answer is None:
+                    await self.manager.post(
+                        self, "⏹ Stopped. Reply in this thread to continue or give new instructions."
+                    )
+                else:
+                    if self.url:
+                        self.manager.store.save_finding(self, answer)
+                    await self.manager.report(self, answer, draft_action=bool(self.url))
                 try:
                     async with asyncio.timeout(IDLE_SECONDS):
                         text = await self.inputs.get()
@@ -607,7 +634,7 @@ class Manager:
         answer = await format_report(answer, diagnosis=False)
         await self.post_answer(channel, thread, answer, report_blocks(answer))
 
-    async def publish_activity(self, session, ts, entries):
+    async def publish_activity(self, session, ts, entries, *, stoppable=False):
         if not session.channel.startswith("D"):
             raise ValueError("bot writes are restricted to private DMs")
         text = "\n".join(entry.text for entry in entries)
@@ -615,6 +642,12 @@ class Manager:
             channel=session.channel, text=html.escape(text, quote=False),
             blocks=[entry.block() for entry in entries], mrkdwn=False, parse="none",
         )
+        if stoppable:
+            payload["blocks"].append({"type": "actions", "elements": [{
+                "type": "button", "style": "danger",
+                "text": {"type": "plain_text", "text": "⏹ Stop"},
+                "action_id": "debug_stop", "value": session.thread,
+            }]})
         if ts is None:
             return await self.bot_client.chat_postMessage(
                 thread_ts=session.thread, unfurl_links=False, unfurl_media=False, **payload,
@@ -673,6 +706,8 @@ class Manager:
         if thread:
             session = self.sessions.get((channel, thread))
             if session is not None and session.owner != owner:
+                return
+            if session is not None and text.lower() in {"stop", "/stop"} and await session.stop():
                 return
             session = await self.thread_session(channel, thread, owner, resume=bool(text))
             if session is None:
@@ -767,6 +802,13 @@ class Manager:
                     await respond("Drafting the RCA in the original debug DM thread.")
         except Exception as error:
             await respond(safe_error(error))
+
+    async def stop(self, owner, channel, thread):
+        session = self.sessions.get((channel, thread))
+        if session is None or session.owner != owner or not self.config.allows(owner):
+            raise ValueError("Nothing is running in this thread.")
+        if not await session.stop():
+            raise ValueError("Nothing is running in this thread.")
 
     async def finish(self, owner, channel, thread):
         channel, thread, _ = self.diagnosis_target(owner, channel, thread)

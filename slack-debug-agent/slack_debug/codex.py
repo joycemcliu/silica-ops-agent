@@ -11,6 +11,10 @@ class ApprovalPaused(Exception):
     """End the active turn without sending an approval decision."""
 
 
+class TurnInterrupted(Exception):
+    """The user stopped the active turn."""
+
+
 class Codex:
     def __init__(self, config, on_request, on_notification=None):
         self.config = config
@@ -24,6 +28,7 @@ class Codex:
         self.reader = None
         self.stderr = None
         self.items = {}
+        self.turn_id = None
 
     async def start(self, instructions, resume_thread=None, *, text_only=False, cwd=None):
         cwd = cwd or self.config.root
@@ -215,6 +220,10 @@ class Codex:
         while await self.process.stderr.read(8192):
             pass
 
+    async def interrupt(self):
+        if self.turn_id:
+            await self.call("turn/interrupt", {"threadId": self.thread_id, "turnId": self.turn_id})
+
     async def turn(self, text):
         self.items.clear()
         result = await self.call(
@@ -224,7 +233,7 @@ class Codex:
                 "input": [{"type": "text", "text": text}],
             },
         )
-        turn_id = result["turn"]["id"]
+        turn_id = self.turn_id = result["turn"]["id"]
         answer = []
         while True:
             message = await self.events.get()
@@ -243,6 +252,8 @@ class Codex:
                     answer.append(item["text"])
             elif method == "turn/completed" and params["turn"]["id"] == turn_id:
                 turn = params["turn"]
+                if turn["status"] == "interrupted":
+                    raise TurnInterrupted
                 if turn["status"] != "completed":
                     raise RuntimeError(
                         (turn.get("error") or {}).get("message", f"turn {turn['status']}")
@@ -252,6 +263,7 @@ class Codex:
                 return "\n\n".join(answer)
 
     async def close(self):
+        self.turn_id = None
         if self.process:
             # Kill the whole session process group, including commands and tunnels it owns.
             with contextlib.suppress(ProcessLookupError):
