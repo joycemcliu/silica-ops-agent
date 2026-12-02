@@ -189,3 +189,23 @@ class ApprovalDisplayTests(unittest.IsolatedAsyncioTestCase):
             await manager.approve(Session(manager, "C123", "thread", "", ""), {})
         self.assertFalse(bot.posts)
         self.assertFalse(manager.approvals)
+
+    async def test_channel_diagnosis_approval_stays_in_thread_and_requires_requester(self):
+        bot = Slack()
+        manager = Manager(config(), bot, Slack())
+        self.addCleanup(manager.store.close)
+        session = Session(manager, "C123", "thread", "", "", description="Check the deployment")
+        task = asyncio.create_task(manager.approve(session, {"command": "git status", "cwd": "/tmp"}))
+        try:
+            await until(lambda: bool(bot.posts))
+            post = bot.posts[0]
+            self.assertEqual((post["channel"], post["thread_ts"]), ("C123", "thread"))
+            button = post["blocks"][-1]["elements"][0]
+            body = {"channel": {"id": "C123"}, "message": {"ts": "1"}, "actions": [button]}
+            await manager.action({**body, "user": {"id": "U456"}})
+            self.assertFalse(next(iter(manager.approvals.values())).future.done())
+            await manager.action({**body, "user": {"id": "U123"}})
+            self.assertEqual(await task, "accept")
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)

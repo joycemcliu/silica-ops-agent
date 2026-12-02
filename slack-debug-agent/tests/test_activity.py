@@ -75,6 +75,7 @@ class ActivityTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.bot.posts)
         self.assertIsNone(self.activity.task)
         self.session.channel = "C123"
+        self.session.url = ""
         with self.assertRaisesRegex(ValueError, "private DMs"):
             await self.manager.publish_activity(self.session, "1", [ActivityEntry("hidden")])
         self.assertFalse(self.bot.updates)

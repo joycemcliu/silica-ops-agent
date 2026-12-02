@@ -115,7 +115,8 @@ class SessionStore:
         marks = ",".join("?" * len(scopes))
         with self.db:
             rows = self.db.execute(
-                f"SELECT channel, slack_thread FROM sessions WHERE active = 1 AND scope IN ({marks})",
+                f"SELECT channel, slack_thread, issue_url, issue_description FROM sessions "
+                f"WHERE active = 1 AND scope IN ({marks})",
                 scopes,
             ).fetchall()
             self.db.execute(f"UPDATE sessions SET active = 0 WHERE active = 1 AND scope IN ({marks})", scopes)

@@ -171,8 +171,9 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(p["blocks"][0]["text"]["type"] == "plain_text"
                             for p in self.bot.posts))
 
-    async def test_report_cannot_write_to_channel(self):
+    async def test_report_cannot_write_to_channel_without_diagnosis(self):
         self.session.channel = "C123"
+        self.session.url = ""
         with self.assertRaisesRegex(ValueError, "private DMs"):
             await self.manager.report(self.session, "hidden")
         self.assertFalse(self.bot.posts)

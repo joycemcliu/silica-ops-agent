@@ -370,97 +370,163 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(self.user.reads)
 
-    async def test_mention_debug_and_report_from_same_thread_or_link(self):
+    async def test_mention_diagnose_reads_same_channel_permalink_and_stays_in_request_thread(self):
         class PreliminaryCodex(FakeCodex):
             async def turn(self, text):
-                if self.text_only:
-                    return await super().turn(text)
+                self.texts.append(text)
+                for item in (
+                    {"type": "agentMessage", "phase": "commentary", "text": "Routine progress"},
+                    {"type": "agentMessage", "phase": "commentary",
+                     "text": "Initial suspicion: Deployment. I’ll check the rollout first."},
+                    {"type": "commandExecution", "command": "git status"},
+                ):
+                    await self.on_notification("item/completed", {"item": item})
                 return "Suspected cause with evidence; one check is still open."
 
         self.manager.codex_factory = PreliminaryCodex
-        self.bot.conversations_open = AsyncMock(return_value={"channel": {"id": "D123"}})
+        self.bot.conversations_open = AsyncMock()
         origin = "1794800002.000001"
+        issue_root = "1794800000.000001"
+        issue_reply = "1794800001.000001"
+        linked_url = "https://example.slack.com/archives/C999/p1794800001000001?thread_ts=" + issue_root
+        self.user.pages[0]["messages"].append({
+            "ts": issue_reply, "thread_ts": issue_root, "text": "still broken",
+            "attachments": [{"text": "hidden metadata"}],
+        })
         channel_mention = {
             "user": "U123", "channel": "C999", "thread_ts": origin, "ts": "1794800003.000001",
-            "text": f"<@UBOT> debug <{URL}|incident>",
+            "text": f"<@UBOT> diagnose <{linked_url}|incident>",
         }
         self.manager.mention(channel_mention, "start-mention", "UBOT")
-        await until(lambda: len(self.bot.posts) == 4)
-        self.bot.conversations_open.assert_awaited_once_with(users="U123")
-        dm_thread = next(post["thread_ts"] for post in self.bot.posts if "working on thread" in post["text"])
-        self.assertTrue(any(post.get("thread_ts") == origin and "Started the diagnosis" in post["text"]
-                            for post in self.bot.posts))
-        self.assertFalse(any(post["channel"] == "C999" and "Suspected" in post["text"]
-                             for post in self.bot.posts))
+        await until(lambda: len(self.bot.posts) == 3)
+        client = FakeCodex.instances[0]
+        self.assertIn("## Diagnosis sessions", client.instructions)
+        self.assertIn(linked_url, client.texts[0])
+        self.assertIn('"text": "still broken"', client.texts[0])
+        self.assertNotIn("hidden metadata", client.texts[0])
+        self.assertEqual([(read["channel"], read["ts"]) for read in self.user.reads],
+                         [("C999", issue_root)])
+        self.assertIn("Initial suspicion:", self.bot.posts[1]["text"])
+        self.assertIn("one check is still open", self.bot.posts[2]["text"])
 
-        self.bot.pages = [{"messages": []}] * 3
-        same_thread = {**channel_mention, "text": "<@UBOT> report", "ts": "1794800004.000001"}
-        self.manager.mention(same_thread, "same-thread-report", "UBOT")
-        await until(lambda: not self.manager.mention_tasks and not self.manager.report_tasks)
-        reply = "https://example.slack.com/archives/C999/p1794800003000001?thread_ts=" + origin
-        self.manager.mention(
-            {**same_thread, "channel": "C777", "text": f"<@UBOT> report <{reply}|thread>"},
-            "linked-report", "UBOT",
+        await self.manager.close()
+        await self.manager.announce_restart()
+        self.assertIn("restarted", self.bot.posts[-1]["text"])
+        self.bot.conversations_open.assert_not_awaited()
+        self.assertTrue(all((post["channel"], post["thread_ts"]) == ("C999", origin)
+                            and not post.get("reply_broadcast") for post in self.bot.posts))
+
+    async def test_channel_deployment_check_and_followups_stay_in_original_thread(self):
+        self.bot.conversations_open = AsyncMock()
+        description = (
+            "on USEMEBAY , help to check the deployment on mocap/evoke on holodeck 3 and 4, "
+            "it’s waiting something"
         )
-        await until(lambda: not self.manager.mention_tasks and not self.manager.report_tasks)
+        root = "1796122700.000100"
+        mention = {
+            "user": "U123", "channel": "C999", "channel_type": "channel",
+            "ts": "1796122805.655269", "thread_ts": root,
+            "text": f"<@UBOT> {description}",
+        }
+        await self.manager.message(mention, "deployment-message", "UBOT")
+        self.manager.mention(mention, "deployment-mention", "UBOT")
+        await until(lambda: len(self.bot.posts) == 1)
+
+        client = FakeCodex.instances[0]
+        self.assertFalse(client.text_only)
+        self.assertIn(f"Issue description:\n{description}", client.texts[0])
+        self.assertIn("original Slack channel thread", client.instructions)
+
+        self.manager.config = dataclasses.replace(
+            self.manager.config, allowed_users=frozenset({"U123", "U456"}),
+        )
+        reply = {**mention, "ts": "1796122806.000001", "text": "Check holodeck 4 first"}
+        await self.manager.message({**reply, "user": "U456"}, "other-user", "UBOT")
+        await self.manager.message({**reply, "thread_ts": "other"}, "other-thread", "UBOT")
+        await self.manager.message(reply, "reply", "UBOT")
+        await self.manager.message(reply, "reply", "UBOT")
+        await until(lambda: len(self.bot.posts) == 2)
+        self.assertEqual(client.texts[1:], [reply["text"]])
+
+        tagged = {**reply, "ts": "1796122807.000001", "text": "<@UBOT> Any update?"}
+        self.manager.mention(tagged, "tagged-mention", "UBOT")
+        await self.manager.message(tagged, "tagged-message", "UBOT")
+        await until(lambda: len(self.bot.posts) == 3)
+        self.assertEqual(client.texts[1:], [reply["text"], "Any update?"])
+
+        await self.manager.close()
+        await self.manager.announce_restart()
         await self.manager.message(
-            event(f"<@UBOT> report {URL}", ts="1794800005.000001"), "incident-link-report", "UBOT"
+            {**reply, "ts": "1796122808.000001", "text": "Is it still waiting?"}, "resume", "UBOT",
         )
-        await until(lambda: not self.manager.report_tasks)
-        drafts = [post for post in self.bot.posts if post["text"] == "Draft RCA"]
-        self.assertEqual([(post["channel"], post["thread_ts"]) for post in drafts],
-                         [("D123", dm_thread)] * 3)
-        for client in FakeCodex.instances[1:]:
-            self.assertIn("one check is still open", client.texts[0])
+        await until(lambda: len(self.bot.posts) == 6)
+        self.assertEqual(FakeCodex.instances[-1].resumed_thread, client.thread_id)
+        self.assertIn("Is it still waiting?", FakeCodex.instances[-1].texts[0])
+        self.bot.conversations_open.assert_not_awaited()
+        self.assertTrue(all(
+            (post["channel"], post["thread_ts"]) == ("C999", root) for post in self.bot.posts
+        ))
 
-    async def test_mention_debug_from_description_starts_and_resumes_private_diagnosis(self):
-        self.bot.conversations_open = AsyncMock(return_value={"channel": {"id": "D123"}})
+    async def test_deployment_questions_still_get_text_only_channel_replies(self):
+        for ts, question in enumerate((
+            "How do I check the deployment on USEMEBAY?",
+            "Please check the deployment docs for typos",
+        ), start=1):
+            self.manager.mention({
+                "user": "U123", "channel": "C999", "ts": str(ts), "text": f"<@UBOT> {question}",
+            }, question, "UBOT")
+        await until(lambda: not self.manager.mention_tasks)
+
+        self.assertEqual(len(FakeCodex.instances), 2)
+        self.assertTrue(all(client.text_only for client in FakeCodex.instances))
+        self.assertFalse(self.manager.sessions)
+
+    async def test_mention_debug_from_description_starts_and_resumes_channel_diagnosis(self):
+        self.bot.conversations_open = AsyncMock()
         origin = "1794800002.000001"
         mention = {"user": "U123", "channel": "C999", "ts": origin}
         self.manager.mention({**mention, "text": "<@UBOT> debug"}, "empty", "UBOT")
         self.manager.mention(
-            {**mention, "text": f"<@UBOT> debug on <{URL.replace('C123', 'C999')}|incident>"},
+            {**mention, "text": f"<@UBOT> debug on <{URL}|incident>"},
             "outside-channel", "UBOT",
         )
+        self.manager.mention({**mention, "text": "<@UBOT> report"}, "no-diagnosis", "UBOT")
         await until(lambda: not self.manager.mention_tasks)
         self.bot.conversations_open.assert_not_awaited()
         self.assertTrue(any("issue description" in post["text"] for post in self.bot.posts))
-        self.assertTrue(any("issue channel is not allowed" in post["text"] for post in self.bot.posts))
+        self.assertTrue(any("another channel" in post["text"] for post in self.bot.posts))
+        self.assertTrue(any("in this thread" in post["text"] for post in self.bot.posts))
+        self.assertFalse(self.user.reads)
         self.bot.posts.clear()
 
         description = "hkcwbmid room2 can’t launch Unity game (Deadwood Origin)"
         debug = {**mention, "text": f"<@UBOT> debug {description}"}
         self.manager.mention(debug, "start", "UBOT")
         self.manager.mention(debug, "start", "UBOT")
-        await until(lambda: len(self.bot.posts) == 3)
-        self.bot.conversations_open.assert_awaited_once_with(users="U123")
+        await until(lambda: len(self.bot.posts) == 2)
         self.assertFalse(self.user.reads)
-        public = [post for post in self.bot.posts if post["channel"] == "C999"]
-        self.assertEqual([(post["thread_ts"], post["text"]) for post in public],
-                         [(origin, "Started the diagnosis in your DM with the agent.")])
-        dm_thread = next(thread for channel, thread in self.manager.sessions if channel == "D123")
+        self.assertIn("investigate", self.bot.posts[0]["text"])
         client = FakeCodex.instances[0]
         self.assertIn("## Diagnosis sessions", client.instructions)
         self.assertIn(f"Issue description:\n{description}", client.texts[0])
         self.assertIn(client.session_id, client.texts[0])
-        self.assertTrue(self.manager.store.findings("D123", dm_thread, "U123"))
 
         await self.manager.close()
-        await self.manager.message(event("A second game also fails", thread_ts=dm_thread), "followup")
+        await self.manager.message(
+            event("A second game also fails", channel="C999", channel_type="channel", thread_ts=origin),
+            "followup",
+        )
         await until(lambda: len(FakeCodex.instances) == 2 and FakeCodex.instances[-1].texts)
         resumed = FakeCodex.instances[-1]
         self.assertEqual(resumed.resumed_thread, client.thread_id)
         self.assertIn("## Diagnosis sessions", resumed.instructions)
         self.assertIn("A second game also fails", resumed.texts[0])
-        await self.manager.finish("U123", "D123", dm_thread)
-        await until(lambda: len(resumed.texts) == 2)
-        self.assertIn("Phase B (Finalize)", resumed.texts[-1])
-
         self.manager.mention({**mention, "text": "<@UBOT> report"}, "report", "UBOT")
-        await until(lambda: not self.manager.mention_tasks and not self.manager.report_tasks)
-        report = FakeCodex.instances[-1]
-        self.assertTrue(report.text_only)
-        self.assertEqual(json.loads(report.texts[0])["issue_description"], description)
+        await until(lambda: len(resumed.texts) == 2)
+        self.assertIn("Phase C", resumed.texts[-1])
+        self.bot.conversations_open.assert_not_awaited()
+        self.assertTrue(all((post["channel"], post["thread_ts"]) == ("C999", origin)
+                            and not post.get("reply_broadcast") for post in self.bot.posts))
 
     async def test_slash_workflows_use_owned_dm_and_preserve_findings_on_restart(self):
         await self.manager.close()

@@ -138,13 +138,15 @@ def is_debug_request(text: str) -> bool:
     return bool(match and "://" in (match.group(1) or match.group(2)))
 
 
-def parse_permalink(text: str, config: Config):
+def parse_permalink(text: str, config: Config, *, issue_channel=None):
     match = DEBUG_COMMAND.fullmatch(text.strip())
     if not match:
         raise ValueError("use: help debugging on <issue-permalink>")
     url = match.group(1) or match.group(2)
     channel, ts = slack_message_link(url, config)
-    if channel != config.channel_id:
+    if issue_channel is not None and channel != issue_channel:
+        raise ValueError("That link is from another channel. Share a non-sensitive summary here instead.")
+    if issue_channel is None and channel != config.channel_id:
         raise ValueError("issue channel is not allowed")
     return url, ts
 

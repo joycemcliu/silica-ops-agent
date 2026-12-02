@@ -1,12 +1,12 @@
 ---
 title: "Set up the Slack debug agent"
-description: "Configure and deploy the private Slack diagnosis and RCA listener."
+description: "Configure and deploy the Slack diagnosis and RCA listener."
 tags: [slack, codex, diagnosis, macos, ubuntu, systemd, approvals]
 ---
 
 # Set up the Slack debug agent
 
-Run one Socket Mode listener per Slack app. Authorized operators get incident findings and approval requests in private DMs.
+Run one Socket Mode listener per Slack app. Authorized operators can start a diagnosis in a Slack channel thread or use the private slash-command workflow.
 
 ## Prerequisites
 
@@ -19,8 +19,8 @@ Run one Socket Mode listener per Slack app. Authorized operators get incident fi
 
 ### Configure the Slack app
 
-1. Create or update the internal app from `slack-debug-agent/slack-app-manifest.json`. Install it in the workspace. Reinstall after changing scopes.
-2. Configure the user token's read scopes for the escalation channel. Use `channels:history` and `channels:read` for public channels, or `groups:history` and `groups:read` for private channels. The token owner needs access to the channel.
+1. Create or update the internal app from `slack-debug-agent/slack-app-manifest.json`. Install it in the workspace. Reinstall after changing scopes. For diagnosis follow-ups without another mention, enable the `message.channels` and `message.groups` bot events.
+2. Configure the user token's read scopes for the escalation channel and any channels where linked diagnosis is needed. Use `channels:history` and `channels:read` for public channels, or `groups:history` and `groups:read` for private channels. The token owner needs access to the linked channel.
 3. Collect the `xoxb-` bot token, the `xoxp-` user token, and an `xapp-` app token with `connections:write`. Record the user token owner's Slack member ID, the escalation channel ID, and the workspace hostname.
 
 ### Configure the listener
@@ -69,10 +69,11 @@ From the toolkit root, validate configuration locally, then run the listener in 
 
 `--check` validates paths, token formats, and local Codex configuration. The running listener verifies the Slack workspace and user token owner.
 
-1. Start a diagnosis by mentioning the bot with `debug` and an issue description. Confirm the bot investigates the description and posts findings in the requester's DM. Repeat with an incident permalink and confirm the bot reads the parent thread. For an incident reply, copy its full link with `thread_ts`.
+1. Start a diagnosis by mentioning the bot with `debug` and an issue description. Confirm the acknowledgement, initial suspicion, and findings appear in that thread, with no DM or standalone post. Repeat with `diagnose` and a permalink from the same channel. For an incident reply, copy its full link with `thread_ts`.
 2. Request a harmless operation that requires sandbox approval. Confirm Slack shows the operation and working directory, waits for the requester, and honors approval or denial.
-3. Run `/debrief` and confirm cleanup and the final report appear in the original DM. For an authorized documentation update, verify the PR and worktree cleanup.
-4. Restart the listener and reply in the same DM thread. Confirm the conversation resumes and old approval buttons are inactive.
+3. Reply `finish` and confirm cleanup and the final report appear in the original thread. For an authorized documentation update, verify the PR and worktree cleanup.
+4. Restart the listener and reply in the same thread. Confirm the conversation resumes and old approval buttons are inactive.
+5. Mention the bot in a channel and ask it to check a deployment. Confirm it posts findings in that thread. Reply there without tagging the bot again and confirm it continues the investigation.
 
 Run the local test suite to check listener behavior and the installed Codex app-server protocol.
 
@@ -88,7 +89,9 @@ PYTHONPATH=slack-debug-agent .venv/bin/python -m unittest discover -s slack-debu
 | `/debrief <slack-thread-permalink>` | Run Phase B in the original diagnosis DM. Use your diagnosis DM link or the linked incident thread.    |
 | `/report <slack-thread-permalink>`  | Draft an RCA from saved findings in the original diagnosis DM. The **Draft RCA** button does the same. |
 
-Send a top-level DM or mention the bot directly in a channel for a general chat. In channels the bot has joined, use `@Silica debug agent debug hkcwbmid room2 can’t launch Unity game (Deadwood Origin)` to start a private diagnosis from the description. You can also pass an incident permalink after `debug`. Use `@Silica debug agent report` in the original channel thread to draft its RCA. See [Slack diagnosis behavior](../diagnose_agent_in_slack.md) and the [RCA workflow](../report_agent_in_slack.md).
+In a channel the bot has joined, ask `@Silica debug agent on USEMEBAY, help to check the deployment on holodeck 3` to investigate in that Slack thread. The requester can follow up by replying in the same thread. Findings and approval requests are visible to everyone with access to the channel, and only the requester can approve operations.
+
+Send a top-level DM or mention the bot directly in a channel for a general chat. Use `@Silica debug agent debug <issue description>` or `@Silica debug agent diagnose <same-channel permalink>` to start a diagnosis in the channel thread. If the incident is in another channel, provide a non-sensitive description instead. Reply `finish` or `report` in the same thread to continue the workflow. See [Slack diagnosis behavior](../diagnose_agent_in_slack.md) and the [RCA workflow](../report_agent_in_slack.md).
 
 Ask `@Silica debug agent what’s the latest incident?` in the channel where incidents are reported. The bot uses recent messages from that channel and answers in the Slack thread.
 
