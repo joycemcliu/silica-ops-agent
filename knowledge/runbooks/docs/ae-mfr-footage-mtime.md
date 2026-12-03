@@ -3,13 +3,14 @@ title: Diagnose AE MFR failures involving footage modification metadata
 slug: ae-mfr-footage-mtime
 services: [video-dge-renderer, after-effects]
 tags: [ae, mfr, footage, template, timeout]
-status: reviewed
-last_verified: 2026-11-09
+status: draft
+last_verified:
 applies_to:
-  after_effects: "23.4.0.53"
+  after_effects: "23.4.0.53 controlled staging; 22.2.0.120 field crash observation"
   project_format: "Examined AE XML Pin.sspc 222-byte footage record; other layouts unverified"
 source_incidents:
   - ../../incidents/2026-11-09-staging-ae-mfr-footage-mtime.md
+  - ../../incidents/2026-12-02-usjacstj-squidgame-ae-failures.md
 ---
 
 ## Symptoms
@@ -17,6 +18,8 @@ source_incidents:
 - One render item, such as an AmberSky trailer, repeatedly reports `AE log timeout` while other templates render on the same computer.
 - MFR ON crashes, closes the AE connection, or stops reporting progress. MFR OFF can complete the same project.
 - Native `aerender` may print `An existing connection was forcibly closed by the remote host.` and still return exit code zero.
+
+- Windows Application Error can record `AfterFX.com` faulting in `PIN.dll` with `0xc0000005`. Record the native crash and watchdog expiration separately, even if retries stop at similar timecodes.
 
 Anti-anchoring: a timeout alone does not prove slow rendering; a zero exit code does not prove a valid video. An old timestamp alone does not prove an invalid template. A historical effect-crash file does not identify the current failure. A large offset from an exported function name does not establish the private faulting function.
 
@@ -53,6 +56,8 @@ These are parameterized forms of checks used in the source incident. Use approve
 
 5. Preserve new native dumps before another AE launch removes them. Correlate creation time, process/run ownership, native module and actual unwound stack. Source-incident analysis used LLDB with matching PE modules. An unmatched old dump, raw address scan, or nearest-export label alone is weak evidence.
 
+6. For the affected item, join the native stderr, watchdog event and terminal attempt by worker and request trace. Record the last native frame timecode. If the render triggers Windows Application Error, use `Get-WinEvent` on the Application log for events 1000 and 1001 in the matching time window. Save the fault module, process build, exception code and module offset. A completed attempt on a comparison worker provides a baseline for `Get-FileHash -Algorithm SHA256` on the affected module and AE executables. Matching hashes reduce the likelihood of differing files. They leave runtime conditions and footage handling open.
+
 ## Likely causes
 
 | Cause                                                              | Evidence that confirms                                                                                           | Evidence that rules out                                                                                                   |
@@ -87,6 +92,7 @@ Human checks:
 
 ## Not yet verified
 
+- Whether the observed AE 22.2 `PIN.dll` crashes and same-item watchdog expirations share a cause. The field incident did not run a same-project MFR on/off or timestamp-only comparison.
 - Exact Adobe private function/race, which individual footage reference triggers it, and why other templates do not expose it.
 - Compatibility of other `sspc` layouts, engines/builds, and deployment environments.
 - End-to-end implementation rendering was unverified at initial closeout; the source incident's later follow-up verifies deployed staging rerenders. Production effectiveness remains not-checked.
